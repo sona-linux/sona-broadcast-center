@@ -1,7 +1,7 @@
 # Sona Broadcast Center, for Nix.
 { lib, stdenvNoCC, buildGoModule, makeWrapper, wrapGAppsHook3, gobject-introspection, gtk3
 , gsettings-desktop-schemas, adwaita-icon-theme, hicolor-icon-theme, shared-mime-info, python3
-, ffmpeg-headless, pulseaudio, speechd, src ? ./., version ? "0.1.0" }:
+, ffmpeg-headless, pulseaudio, speechd, broadcastSource ? ./., version ? "0.2.0" }:
 
 let
   python = python3.withPackages (p: [ p.pygobject3 ]);
@@ -10,7 +10,7 @@ let
   engine = buildGoModule {
     pname = "sona-broadcast-engine";
     inherit version;
-    src = "${src}/engine";
+    src = "${broadcastSource}/engine";
     vendorHash = null;      # nothing but Go itself
     env.CGO_ENABLED = 0;
     ldflags = [ "-s" "-w" ];
@@ -26,7 +26,8 @@ let
 in
 stdenvNoCC.mkDerivation {
   pname = "sona-broadcast-center";
-  inherit version src;
+  inherit version;
+  src = broadcastSource;
 
   nativeBuildInputs = [ makeWrapper wrapGAppsHook3 gobject-introspection python ];
   buildInputs = [ gtk3 gsettings-desktop-schemas ];

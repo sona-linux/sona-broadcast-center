@@ -291,12 +291,12 @@ def station(program):
     e.start()
     e.ask("add", paths=[song("one.flac", ONE, 60, title="One", artist="Somebody")])
     where = {"host": "127.0.0.1", "port": server.PORT, "mount": "/live", "name": "Test Radio"}
-    e.ask("station", settings=where, password="wrong")
+    number = e.ask("station", settings=where, password="wrong")["station"]
     e.ask("broadcast", on=True)
     no = e.note("stream-refused", 10)
     check(no and no["why"] == "login", "a wrong password is said", no)
     for kind in ("mp3", "aac", "opus"):
-        e.ask("station", settings=dict(where, format=kind), password=server.PASSWORD)
+        e.ask("station", station=number, settings=dict(where, format=kind), password=server.PASSWORD)
         e.ask("broadcast", on=True)
         check(e.note("stream-on", 10), f"on the air with {kind}", e.told)
         if kind == "mp3":
@@ -321,7 +321,7 @@ def station(program):
             check("Somebody - One" in str(told) and "Test Radio" in str(told), "the server knows the song", told)
         e.ask("broadcast", on=False)
         check(wait_for(lambda: not server.status(), 5), "off the air", server.status())
-    e.ask("station", settings=where)
+    e.ask("station", station=number, settings=where)
     e.ask("broadcast", on=True)
     e.note("stream-on", 10)
     e.told.clear()

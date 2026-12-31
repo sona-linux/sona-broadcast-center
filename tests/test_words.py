@@ -80,6 +80,23 @@ class Words(unittest.TestCase):
                          "There was no song in it. Not usable: a, b, c, and 2 more.")
 
 
+class Stations(unittest.TestCase):
+    def test_several_at_once(self):
+        some = [{"id": 1, "station": "A", "state": "on"}, {"id": 2, "station": "B", "state": "on"},
+                {"id": 3, "station": "C", "state": "retrying", "why": "login"}]
+        self.assertEqual(words.stream({"state": "on", "stations": some[:2]}), "You are on the air at A and B.")
+        self.assertIn("C is NOT connected", words.stream({"state": "on", "stations": some}))
+        self.assertIn("OFF the air", words.stream({"state": "retrying", "stations": some[2:]}))
+        self.assertEqual(words.stream({"state": "off", "stations": []}), "You are not on the air.")
+        self.assertEqual(words.both(["A", "B", "C"]), "A, B and C")
+
+    def test_every_note_has_words(self):
+        for what in ("on", "back", "failed", "lost", "still", "refused", "losing"):
+            for still in (False, True):
+                n = {"what": f"stream-{what}", "station": "Radio", "why": "login", "still": still and what != "losing"}
+                self.assertIn("Radio" if what not in ("lost", "still") or still else "air", words.note(n)[1])
+
+
 class Pasting(unittest.TestCase):
     def test_addresses(self):
         path = "/tmp/Café & 100% #1?.mp3"

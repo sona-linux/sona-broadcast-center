@@ -9,19 +9,20 @@ import (
 
 // Settings is what the person chose, in ~/.config/sona-broadcast/settings.json.
 type Settings struct {
-	HearOn      string            `json:"hear_on"`      // where the person hears the show; "" is the computer's choice
-	ListenOn    string            `json:"listen_on"`    // where they listen ahead
-	Microphone  string            `json:"microphone"`   // "" is the computer's choice
-	AlsoTo      string            `json:"also_to"`      // the finished show also goes there; "" is nowhere
-	Overlap     float64           `json:"overlap"`      // seconds a song starts before the sound of the last one ends
-	Fade        float64           `json:"fade"`         // seconds a song takes to go when it is stopped
-	UnderVoice  float64           `json:"under_voice"`  // percent of its loudness the music keeps under the voice
-	HearMic     bool              `json:"hear_mic"`     // the person hears their own voice
-	EndWarning  float64           `json:"end_warning"`  // seconds before the end of a song; 0 is never
-	MicReminder float64           `json:"mic_reminder"` // seconds an open microphone may stay so; 0 is for ever
-	Jingles     map[string]string `json:"jingles"`      // "1" to "24", and the file
-	Station     Station           `json:"station"`      // where the show is sent; its password is in a file of its own
-	AllButtons  bool              `json:"all_buttons"`  // the window shows a button for everything
+	HearOn      string            `json:"hear_on"`           // where the person hears the show; "" is the computer's choice
+	ListenOn    string            `json:"listen_on"`         // where they listen ahead
+	Microphone  string            `json:"microphone"`        // "" is the computer's choice
+	AlsoTo      string            `json:"also_to"`           // the finished show also goes there; "" is nowhere
+	Overlap     float64           `json:"overlap"`           // seconds a song starts before the sound of the last one ends
+	Fade        float64           `json:"fade"`              // seconds a song takes to go when it is stopped
+	UnderVoice  float64           `json:"under_voice"`       // percent of its loudness the music keeps under the voice
+	HearMic     bool              `json:"hear_mic"`          // the person hears their own voice
+	EndWarning  float64           `json:"end_warning"`       // seconds before the end of a song; 0 is never
+	MicReminder float64           `json:"mic_reminder"`      // seconds an open microphone may stay so; 0 is for ever
+	Jingles     map[string]string `json:"jingles"`           // "1" to "24", and the file
+	Stations    []Station         `json:"stations"`          // where the show is sent; the passwords are in a file of their own
+	OldStation  *Station          `json:"station,omitempty"` // of version 0.1.0, which knew only one
+	AllButtons  bool              `json:"all_buttons"`       // the window shows a button for everything
 }
 
 func defaults() Settings {
@@ -36,7 +37,12 @@ func (s *Settings) tidy() {
 	s.UnderVoice = min(max(s.UnderVoice, 0), 100)
 	s.EndWarning = min(max(s.EndWarning, 0), 120)
 	s.MicReminder = min(max(s.MicReminder, 0), 3600)
-	s.Station.tidy()
+	for i := range s.Stations {
+		s.Stations[i].tidy()
+	}
+	if s.Stations == nil {
+		s.Stations = []Station{}
+	}
 	if s.Jingles == nil {
 		s.Jingles = map[string]string{}
 	}

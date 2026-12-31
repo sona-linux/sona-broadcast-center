@@ -9,10 +9,12 @@ import urllib.parse
 import gi
 
 gi.require_version("Atk", "1.0")
+gi.require_version("Gdk", "3.0")
 gi.require_version("Gtk", "3.0")
-from gi.repository import Atk, GLib, Gtk  # noqa: E402
+from gi.repository import Atk, Gdk, GLib, Gtk  # noqa: E402
 
 from . import keys, words  # noqa: E402
+from .widgets import List, scrolled  # noqa: E402
 
 SOUNDS = ("mp3", "mp2", "flac", "ogg", "oga", "opus", "wav", "m4a", "m4b", "aac", "wma", "ape", "wv", "aiff", "aif")
 PLAYLISTS = ("m3u8", "m3u")
@@ -197,38 +199,45 @@ def address(typed, port, mount, https):
     return u.hostname or "", port, urllib.parse.unquote(u.path) or mount, https
 
 
-def station(window, now, has_password, button="_Save"):
-    """The station the show is sent to. Gives (settings, password or None when it
-    stays), or None."""
-    box, grid = _form(window, "Your station", button)
+NEW = {"host": "", "port": 8000, "mount": "/", "user": "source", "name": "", "format": "mp3", "bitrate": 128, "https": False}
+
+
+def station(window, now=None, password="", button="_Save"):
+    """A new station, or the one in now. Gives (settings, password), or None."""
+    box, grid = _form(window, f"Change {words.called(now)}" if now else "New station", button)
+    now = now or NEW
     fields = {}
     for n, (name, label) in enumerate((
             ("host", "The _address of the station's server"), ("port", "P_ort"),
             ("mount", "Mount _point, for AzuraCast usually only a slash"), ("user", "_User name, usually source"),
-            ("password", "Pass_word, leave it empty to keep the old one" if has_password else "Pass_word"),
+            ("password", "Pass_word"),
             ("name", "The _name that listeners see"))):
         if name == "port":
             field = Gtk.SpinButton.new_with_range(1, 65535, 1)
             field.set_value(now["port"])
             field.set_activates_default(True)
         else:
-            field = Gtk.Entry(text="" if name == "password" else now[name], activates_default=True)
+            field = Gtk.Entry(text=password if name == "password" else now[name], activates_default=True)
         fields[name] = field
-        _row(grid, n, label, field)
+        _row(grid, n + (name == "name"), label, field)
     fields["password"].set_visibility(False)
     fields["password"].set_input_purpose(Gtk.InputPurpose.PASSWORD)
+    # Each time it is asked for anew, so that it is not seen by accident.
+    shown = Gtk.CheckButton(label="S_how the password", use_underline=True)
+    shown.connect("toggled", lambda *_a: fields["password"].set_visibility(shown.get_active()))
     kind = Gtk.ComboBoxText()
     for key_, label in FORMATS:
         kind.append(key_, label)
     kind.set_active_id(now["format"])
-    _row(grid, 6, "_Format", kind)
+    grid.attach(shown, 1, 5, 1, 1)
+    _row(grid, 7, "_Format", kind)
     rate = Gtk.ComboBoxText()
     for r in sorted({*BITRATES, now["bitrate"]}):
         rate.append(str(r), f"{r} kilobits a second")
     rate.set_active_id(str(now["bitrate"]))
-    _row(grid, 7, "_Quality", rate)
+    _row(grid, 8, "_Quality", rate)
     secure = Gtk.CheckButton(label="_Encrypted connection (https)", use_underline=True, active=now["https"])
-    grid.attach(secure, 0, 8, 2, 1)
+    grid.attach(secure, 0, 9, 2, 1)
     box.show_all()
     fields["host"].grab_focus()
     got = None
@@ -242,7 +251,7 @@ def station(window, now, has_password, button="_Save"):
             wrong = "host", "The address is missing, or it is not an address."
         elif any(c.isspace() for c in mount):
             wrong = "mount", "There is a space in the mount point."
-        elif not password and not has_password:
+        elif not password:
             wrong = "password", "The password is missing."
         if wrong:
             tell(box, wrong[1], "Your station can tell you what belongs there.", Gtk.MessageType.WARNING)
@@ -250,10 +259,90 @@ def station(window, now, has_password, button="_Save"):
             continue
         got = ({"host": host, "port": port, "mount": mount, "https": https, "user": fields["user"].get_text(),
                 "name": fields["name"].get_text(), "format": kind.get_active_id(),
-                "bitrate": int(rate.get_active_id())}, password or None)
+                "bitrate": int(rate.get_active_id())}, password)
         break
     box.destroy()
     return got
+
+
+class Stations(Gtk.Dialog):
+    """The list of stations, and what can be done with them. window does it:
+    station_add(), station_change(s), station_use(s) and station_remove(s)."""
+
+    def __init__(self, window):
+        super().__init__(title="Your stations", transient_for=window, modal=True, default_width=640, default_height=360)
+        self.owner = window
+        self.stations = []
+        self.list = List("Stations")
+        self.list.connect("row-activated", lambda *_a: self.with_one(window.station_change))
+        self.list.connect("key-press-event", self.on_key)
+        self.list.connect("cursor-changed", lambda *_a: self.name_buttons())
+        inside = self.get_content_area()
+        inside.set_spacing(8)
+        self.about = Gtk.Label(xalign=0, wrap=True)
+        inside.pack_start(self.about, False, False, 0)
+        inside.pack_start(scrolled(self.list), True, True, 0)
+        row = Gtk.Box(spacing=6)
+        self.buttons = {}
+        for name, label, do in (("add", "_Add a station", window.station_add),
+                                ("change", "C_hange", lambda: self.with_one(window.station_change)),
+                                ("use", "_Use it", lambda: self.with_one(window.station_use)),
+                                ("remove", "_Remove", lambda: self.with_one(window.station_remove))):
+            self.buttons[name] = Gtk.Button(label=label, use_underline=True)
+            self.buttons[name].connect("clicked", lambda _b, do=do: do())
+            row.pack_start(self.buttons[name], False, False, 0)
+        inside.pack_start(row, False, False, 0)
+        self.add_button("_Close", Gtk.ResponseType.CLOSE)
+        self.show_all()
+
+    def fill(self, stations, stream):
+        self.stations = stations
+        states = {one["id"]: one["state"] for one in stream.get("stations") or []}
+        self.list.fill([(s["id"], words.station(s, states.get(s["id"]))) for s in stations])
+        self.about.set_text("Control+B in the main window sends your show to every station that is used." if stations
+                            else "There is no station yet.")
+        self.name_buttons()
+
+    def one(self):
+        return next((s for s in self.stations if s["id"] == self.list.current()), None)
+
+    def with_one(self, do):
+        s = self.one()
+        if s:
+            do(s)
+        else:
+            self.owner.say("There is no station yet. Control+N adds one.")
+
+    def name_buttons(self):
+        s = self.one()
+        for name in ("change", "use", "remove"):
+            self.buttons[name].set_sensitive(bool(s))
+        self.buttons["use"].set_label("Do not _use it" if s and s["use"] else "_Use it")
+
+    def on_key(self, _list, event):
+        held = event.state & Gtk.accelerator_get_default_mod_mask()
+        key = Gdk.keyval_name(event.keyval)
+        if key in ("n", "N") and held == Gdk.ModifierType.CONTROL_MASK:
+            self.owner.station_add()
+        elif held:
+            return False
+        elif key in ("space", "KP_Space"):
+            self.with_one(self.owner.station_use)
+        elif key in ("Delete", "KP_Delete"):
+            self.with_one(self.owner.station_remove)
+        else:
+            return False
+        return True
+
+    def show_new(self, number):
+        """Goes to a station that was just added."""
+        self.list.go(number)
+        self.list.grab_focus()
+
+    def start(self):
+        (self.list if self.stations else self.buttons["add"]).grab_focus()
+        self.run()
+        self.destroy()
 
 
 def show_help(window):

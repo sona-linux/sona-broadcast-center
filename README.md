@@ -30,8 +30,13 @@ a terminal: `sona add sona-broadcast-center`. Control+H in the window lists ever
 Control+B goes on air. The first time it asks for the address and the password
 of your station: an Icecast server, or AzuraCast. "You are on the air" is said
 when the station has taken the show. After a cut it connects again by itself.
-The password is kept in a file that only you can read,
-`~/.config/sona-broadcast/station-password.json`.
+You can have several stations: Control+Shift+B opens the list of them. Space
+says whether one is used, and Control+B sends the show to all that are used, at
+the same time. When one of them is cut, the others go on.
+
+The passwords are kept in a file that only you can read,
+`~/.config/sona-broadcast/station-password.json`. To see one, change the station
+and check "Show the password".
 
 ## Songs from the file manager
 

@@ -30,6 +30,7 @@ class Window(Gtk.ApplicationWindow):
         self.air = {"automatic": True, "microphone": False, "jingles": []}
         self.jingles, self.settings = {}, {}
         self.stream = {"state": "off"}
+        self.stations = None            # the list of stations, while it is open
         self.entries = {}               # the entries of the menus, by their actions
         self.folder = None              # where files were chosen last
         self.sought = ""
@@ -194,7 +195,9 @@ class Window(Gtk.ApplicationWindow):
     # ----- what is said and written -----
 
     def say(self, text):
-        speech.say(self, text)
+        # From the window that has the keyboard: a screen reader may leave out
+        # what the others say.
+        speech.say(self.stations or self, text)
 
     def write(self, text, when=None):
         self.message_number += 1
@@ -268,6 +271,7 @@ class Window(Gtk.ApplicationWindow):
         elif event == "settings":
             self.settings = what
             self.show_buttons()
+            self.show_stations()
         elif event == "stream":
             self.show_stream(what)
         elif event == "note":       # It comes before the running order that it changed.
@@ -334,6 +338,11 @@ class Window(Gtk.ApplicationWindow):
         self.stream = s
         self.rename("broadcast", "_Go on air" if s["state"] == "off" else "_Go off the air")
         self.show_now()
+        self.show_stations()
+
+    def show_stations(self):
+        if self.stations:
+            self.stations.fill(self.settings["stations"], self.stream)
 
     def show_now(self):
         self.now.set_text(self.what_is_going_on())
@@ -380,8 +389,10 @@ class Window(Gtk.ApplicationWindow):
             return
         if self.stream["state"] != "off":
             self.engine.ask("broadcast", self.answered(lambda _a: self.both("You are off the air.")), on=False)
-        elif not self.settings["station"]["host"] or not self.stream.get("password"):
-            self.set_station("_Go on air", self.connect_station)      # the first time
+        elif not self.settings["stations"]:
+            self.station_add("_Go on air", self.connect_station)      # the first time
+        elif not any(st["use"] for st in self.settings["stations"]):
+            self.say(words.why("no-station-used"))
         else:
             self.connect_station()
 
@@ -389,16 +400,56 @@ class Window(Gtk.ApplicationWindow):
         self.engine.ask("broadcast", self.answered(said="Connecting. Wait until you hear that you are on the air."),
                         on=True)
 
-    def set_station(self, button, then):
-        got = dialogs.station(self, self.settings["station"], bool(self.stream.get("password")), button)
-        if got:
-            more = {"password": got[1]} if got[1] else {}
-            self.engine.ask("station", self.answered(lambda _a: then()), settings=got[0], **more)
-
     def act_station(self):
-        connected = self.stream["state"] != "off"
-        self.set_station("_Save", lambda: self.say(
-            "Saved. It connects again with the new settings." if connected else "Saved. Control+B goes on air."))
+        self.stations = dialogs.Stations(self)
+        self.show_stations()
+        self.stations.start()
+        self.stations = None
+
+    def station_add(self, button="_Save", then=None):
+        got = dialogs.station(self.stations or self, button=button)
+        if not got:
+            return
+
+        def added(a):
+            if then:
+                then()
+                return
+            # The settings with the new line come right after this answer.
+            GLib.idle_add(lambda: self.stations and self.stations.show_new(a["station"]) and False)
+            self.say("Added. It is being connected now." if a["connecting"] else "Added.")
+        self.engine.ask("station", self.answered(added), settings=got[0], password=got[1])
+
+    def station_change(self, st):
+        def open_it(a):
+            got = dialogs.station(self.stations or self, st, a["password"])
+            if got:
+                self.engine.ask("station", self.answered(lambda a: self.say(
+                    "Saved. It connects again with the new settings." if a["connecting"] else "Saved.")),
+                    station=st["id"], settings=got[0], password=got[1])
+        # Not inside the answer: the dialog would hold up what comes after it.
+        self.engine.ask("station-password", self.answered(lambda a: GLib.idle_add(lambda: open_it(a) and False)),
+                        station=st["id"])
+
+    def station_use(self, st):
+        on, name = not st["use"], words.called(st)
+        live = [one["id"] for one in self.stream.get("stations") or [] if one["state"] == "on"]
+        if not on and st["id"] in live and dialogs.ask(
+                self.stations or self, f"Stop sending to {name}?", "Its listeners will not hear you any more." + (
+                    " You are on the air nowhere else." if live == [st["id"]] else " Your other stations go on."),
+                [(False, "_Keep sending"), (True, "_Stop sending")]) is not True:
+            return
+        self.engine.ask("station-use", self.answered(lambda a: self.say(
+            f"{name} is used." + (" It is being connected now." if a["connecting"] else "") if on
+            else f"{name} is not used.")), station=st["id"], on=on)
+
+    def station_remove(self, st):
+        name = words.called(st)
+        live = any(one["id"] == st["id"] for one in self.stream.get("stations") or [])
+        if dialogs.ask(self.stations or self, f"Remove {name}?", "Its address and its password are forgotten." + (
+                " It is sending now: its listeners will not hear you any more." if live else ""),
+                [(False, "_Keep it"), (True, "_Remove it")]) is True:
+            self.engine.ask("station-remove", self.answered(said=f"{name} is removed."), station=st["id"])
 
     def act_next(self):
         self.engine.ask("next", self.answered())

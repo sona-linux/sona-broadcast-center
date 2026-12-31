@@ -10,11 +10,13 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net"
 	"net/http"
 	"net/url"
 	"os"
 	"os/exec"
+	"slices"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -28,8 +30,10 @@ import (
 // mount points, and would need the password on its command line, where every
 // program on the computer can see it.
 
-// Station is where the show is sent. The password is kept apart from it.
+// Station is a place the show is sent to. The password is kept apart from it.
 type Station struct {
+	ID          int64  `json:"id"`
+	Use         bool   `json:"use"`  // it gets the show when the person goes on air
 	Name        string `json:"name"` // shown to listeners
 	Description string `json:"description"`
 	Host        string `json:"host"`
@@ -89,6 +93,7 @@ var (
 	errEncoder    = errors.New("encoder")
 	errNoStation  = errors.New("no-station")
 	errNoPassword = errors.New("no-password")
+	errNoneUsed   = errors.New("no-station-used")
 )
 
 func streamReason(err error) string {
@@ -164,6 +169,7 @@ type Stream struct {
 	first    time.Duration
 
 	// These belong to the show.
+	name       string
 	state, why string
 	told       time.Time
 	lostTold   int64
@@ -406,49 +412,133 @@ func (s *Stream) sendTitle(t Track, now func() bool) {
 
 // ----- the show's side of it -----
 
+// secret is the file with the passwords, by the numbers of the stations.
 type secret struct {
-	Password string `json:"password"`
+	Password  string            `json:"password,omitempty"` // of version 0.1.0
+	Passwords map[string]string `json:"passwords"`
 }
 
-// goOnAir begins to send the show to the station.
+func (st *Station) key() string { return strconv.FormatInt(st.ID, 10) }
+
+// called is what the person knows it by.
+func (st *Station) called() string {
+	if st.Name != "" {
+		return st.Name
+	}
+	return st.Host
+}
+
+func (s *Show) station(id int64) *Station {
+	for i := range s.set.Stations {
+		if s.set.Stations[i].ID == id {
+			return &s.set.Stations[i]
+		}
+	}
+	return nil
+}
+
+// takeOldStation brings over the one station that version 0.1.0 knew.
+func (s *Show) takeOldStation(password string) {
+	old := s.set.OldStation
+	s.set.OldStation = nil
+	if old == nil || old.Host == "" || len(s.set.Stations) > 0 {
+		return
+	}
+	old.ID, old.Use = 1, true
+	s.set.Stations = []Station{*old}
+	if password != "" {
+		s.passwords[old.key()] = password
+	}
+	// The password first: when only that is written, all of this is done again.
+	if err := s.savePasswords(); err == nil {
+		s.set.tidy()
+		s.saveSettings()
+	}
+}
+
+func (s *Show) savePasswords() error {
+	return writeJSON(s.passwordFile, secret{Passwords: s.passwords})
+}
+
+// goOnAir begins to send the show to every station that is used.
 func (s *Show) goOnAir() error {
-	switch {
-	case s.stream != nil:
-		return nil
-	case s.set.Station.Host == "":
+	if len(s.set.Stations) == 0 {
 		return errNoStation
-	case s.password == "":
+	}
+	err := errNoneUsed
+	var without []*Station
+	for i := range s.set.Stations {
+		st := &s.set.Stations[i]
+		switch {
+		case !st.Use:
+		case s.passwords[st.key()] == "":
+			without = append(without, st)
+		default:
+			s.connect(st)
+			err = nil
+		}
+	}
+	if err != nil && len(without) > 0 {
 		return errNoPassword
 	}
-	x := newStream(s.set.Station, s.password, s.mix, s.retryFirst)
+	for _, st := range without {
+		s.tell(Note{What: "stream-refused", Why: errNoPassword.Error(), Station: st.called(), Still: true, Urgent: true})
+	}
+	return err
+}
+
+func (s *Show) connect(st *Station) {
+	if s.streams[st.ID] != nil {
+		return
+	}
+	x := newStream(*st, s.passwords[st.key()], s.mix, s.retryFirst)
+	x.name = st.called()
 	x.report = func(state, why string) {
 		select {
 		case s.post <- func() { s.streamSaid(x, state, why) }:
 		case <-x.ctx.Done():
 		}
 	}
-	s.stream, s.newStream = x, true
+	s.streams[st.ID], s.newStream = x, true
 	go x.run()
-	return nil
 }
 
-func (s *Show) leaveAir() bool {
-	if s.stream == nil {
+func (s *Show) disconnect(id int64) bool {
+	x := s.streams[id]
+	if x == nil {
 		return false
 	}
-	s.stream.stop()
-	s.stream, s.newStream = nil, true
+	x.stop()
+	delete(s.streams, id)
+	s.newStream = true
 	return true
+}
+
+func (s *Show) leaveAir() {
+	for id := range s.streams {
+		s.disconnect(id)
+	}
+}
+
+// heardElsewhere says whether a station other than this one has the show.
+func (s *Show) heardElsewhere(not *Stream) bool {
+	for _, x := range s.streams {
+		if x != not && x.state == "on" {
+			return true
+		}
+	}
+	return false
 }
 
 // streamSaid deals with what a stream reports, unless it is an old one.
 func (s *Show) streamSaid(x *Stream, state, why string) {
-	if s.stream != x {
+	id := x.station.ID
+	if s.streams[id] != x {
 		return
 	}
 	was := x.state
 	x.state, x.why, s.newStream = state, why, true
-	name := s.stationName()
+	still := s.heardElsewhere(x)
 	switch state {
 	case "on":
 		what := "stream-on"
@@ -457,7 +547,7 @@ func (s *Show) streamSaid(x *Stream, state, why string) {
 		}
 		x.wasOn = true
 		s.mix.Add(NewTones(90, 880, 1175, 1760)) // three up: on the air
-		s.tell(Note{What: what, Station: name})
+		s.tell(Note{What: what, Station: x.name, Still: still})
 		s.titleNow()
 	case "retrying":
 		if was != "retrying" {
@@ -466,78 +556,141 @@ func (s *Show) streamSaid(x *Stream, state, why string) {
 			if x.wasOn {
 				what = "stream-lost"
 			}
-			s.tell(Note{What: what, Why: why, Station: name, Urgent: true})
+			s.tell(Note{What: what, Why: why, Station: x.name, Still: still, Urgent: true})
 		}
 	case "refused":
-		s.stream = nil
-		s.tell(Note{What: "stream-refused", Why: why, Station: name, Urgent: true})
+		delete(s.streams, id)
+		s.tell(Note{What: "stream-refused", Why: why, Station: x.name, Still: still, Urgent: true})
 	}
-}
-
-func (s *Show) stationName() string {
-	if s.set.Station.Name != "" {
-		return s.set.Station.Name
-	}
-	return s.set.Station.Host
 }
 
 // titleNow sends the title of the song that plays.
 func (s *Show) titleNow() {
 	n := s.titles.Add(1)
-	x := s.stream
-	if x == nil || x.state != "on" || s.cur == nil || !formats[x.station.Format].titles {
+	if s.cur == nil {
 		return
 	}
 	t := s.cur.line.Track
-	s.aside(func() { x.sendTitle(t, func() bool { return s.titles.Load() == n }) })
+	for _, x := range s.streams {
+		if x.state == "on" && formats[x.station.Format].titles {
+			s.aside(func() { x.sendTitle(t, func() bool { return s.titles.Load() == n }) })
+		}
+	}
 }
 
 // watchStream reminds of a station that stays away, and of sound that is lost
 // because the network is too slow.
 func (s *Show) watchStream(now time.Time) {
-	x := s.stream
-	if x == nil {
-		return
-	}
-	if x.state == "retrying" && now.Sub(x.told) >= time.Minute {
-		x.told = now
-		s.tell(Note{What: "stream-still", Why: x.why, Station: s.stationName(), Urgent: true})
-	}
-	if lost := x.lost.Load(); lost > x.lostTold && now.Sub(x.lostAt) >= time.Minute {
-		x.lostTold, x.lostAt = lost, now
-		s.tell(Note{What: "stream-losing", Urgent: true})
+	for _, x := range s.streams {
+		if x.state == "retrying" && now.Sub(x.told) >= time.Minute {
+			x.told = now
+			s.tell(Note{What: "stream-still", Why: x.why, Station: x.name, Still: s.heardElsewhere(x), Urgent: true})
+		}
+		if lost := x.lost.Load(); lost > x.lostTold && now.Sub(x.lostAt) >= time.Minute {
+			x.lostTold, x.lostAt = lost, now
+			s.tell(Note{What: "stream-losing", Station: x.name, Urgent: true})
+		}
 	}
 }
 
-// changeStation takes new settings for the station. A password that is not
-// given stays as it was.
+// changeStation takes new settings for a station, or a new station. A password
+// that is not given stays as it was. While the show is on the air, a station
+// that is used is connected with them at once.
 func (s *Show) changeStation(r *request) reply {
-	st := s.set.Station
+	st := Station{Use: true}
+	old := s.station(r.Station)
+	if old != nil {
+		st = *old
+	} else if r.Station != 0 {
+		return refused("gone-station")
+	}
 	if err := json.Unmarshal(r.Settings, &st); err != nil {
 		return reply{"ok": false, "why": "not-understood", "detail": err.Error()}
 	}
+	st.ID = r.Station
+	if old == nil {
+		st.ID = 1
+		for _, o := range s.set.Stations {
+			st.ID = max(st.ID, o.ID+1)
+		}
+	}
 	st.tidy()
-	if r.Password != nil && *r.Password != s.password {
-		if err := writeJSON(s.passwordFile, secret{*r.Password}); err != nil {
+	if r.Password != nil && *r.Password != s.passwords[st.key()] {
+		was := s.passwords
+		s.passwords = maps.Clone(was)
+		s.passwords[st.key()] = *r.Password
+		if err := s.savePasswords(); err != nil {
+			s.passwords = was
 			return outcome(err)
 		}
-		s.password = *r.Password
 	}
-	s.set.Station, s.newSet, s.newStream = st, true, true
+	if old != nil {
+		*old = st
+	} else {
+		s.set.Stations = append(s.set.Stations, st)
+	}
+	onAir := len(s.streams) > 0
+	s.disconnect(st.ID)
+	connecting := onAir && st.Use && s.passwords[st.key()] != ""
+	if connecting {
+		s.connect(&st)
+	}
+	s.stationsChanged()
+	return reply{"ok": true, "station": st.ID, "connecting": connecting}
+}
+
+func (s *Show) stationsChanged() {
+	s.newSet, s.newStream = true, true
 	s.saveSettings()
-	if s.leaveAir() {
-		return outcome(s.goOnAir())
+}
+
+// useStation says whether a station gets the show. On the air, that counts at
+// once.
+func (s *Show) useStation(st *Station, r *request) reply {
+	if r.On && len(s.streams) > 0 {
+		if s.passwords[st.key()] == "" {
+			return outcome(errNoPassword)
+		}
+		s.connect(st)
+	}
+	if !r.On {
+		s.disconnect(st.ID)
+	}
+	st.Use = r.On
+	s.stationsChanged()
+	return reply{"ok": true, "connecting": s.streams[st.ID] != nil}
+}
+
+func (s *Show) removeStation(st *Station, _ *request) reply {
+	id, key := st.ID, st.key()
+	s.disconnect(id)
+	s.set.Stations = slices.DeleteFunc(s.set.Stations, func(o Station) bool { return o.ID == id })
+	s.stationsChanged()
+	if _, there := s.passwords[key]; there {
+		delete(s.passwords, key)
+		return outcome(s.savePasswords())
 	}
 	return reply{"ok": true}
 }
 
+// streamNow is how things stand with the stations: "on" when at least one has
+// the show, else "connecting" or "retrying", and "off" when none is wanted.
 func (s *Show) streamNow() reply {
-	a := reply{"state": "off", "password": s.password != "", "station": s.stationName()}
-	if s.stream != nil {
-		a["state"] = s.stream.state
-		if s.stream.why != "" {
-			a["why"] = s.stream.why
+	state, some := "off", []reply{}
+	for i := range s.set.Stations {
+		st := &s.set.Stations[i]
+		x := s.streams[st.ID]
+		if x == nil {
+			continue
+		}
+		one := reply{"id": st.ID, "station": x.name, "state": x.state}
+		if x.why != "" {
+			one["why"] = x.why
+		}
+		some = append(some, one)
+		if state == "off" || x.state == "on" || x.state == "connecting" && state == "retrying" {
+			state = x.state
 		}
 	}
-	return a
+	return reply{"state": state, "stations": some}
 }

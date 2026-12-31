@@ -16,7 +16,7 @@ import (
 
 // Protocol goes up by one when the window and the engine would no longer
 // understand each other.
-const Protocol = 3
+const Protocol = 4
 
 // The window talks to the engine over a socket, one line of JSON for each
 // thing. It asks {"id": 1, "do": "next"} and is answered {"id": 1, "ok": true}
@@ -38,6 +38,7 @@ type request struct {
 	Replace  bool            `json:"replace"`
 	Settings json.RawMessage `json:"settings"`
 	Password *string         `json:"password"`
+	Station  int64           `json:"station"`
 }
 
 type reply map[string]any
@@ -164,6 +165,16 @@ func withKey(f func(s *Show, r *request) reply) func(*Show, *client, *request, f
 	}
 }
 
+func withStation(f func(s *Show, st *Station, r *request) reply) func(*Show, *client, *request, func(reply)) reply {
+	return simple(func(s *Show, r *request) reply {
+		st := s.station(r.Station)
+		if st == nil {
+			return refused("gone-station")
+		}
+		return f(s, st, r)
+	})
+}
+
 func simple(f func(s *Show, r *request) reply) func(*Show, *client, *request, func(reply)) reply {
 	return func(s *Show, _ *client, r *request, _ func(reply)) reply { return f(s, r) }
 }
@@ -229,7 +240,7 @@ func init() {
 			return reply{"ok": true, "talking": talking}
 		}),
 
-		// the station
+		// the stations
 		"broadcast": simple(func(s *Show, r *request) reply {
 			if !r.On {
 				s.leaveAir()
@@ -237,7 +248,13 @@ func init() {
 			}
 			return outcome(s.goOnAir())
 		}),
-		"station": simple(func(s *Show, r *request) reply { return s.changeStation(r) }),
+		"station":        simple(func(s *Show, r *request) reply { return s.changeStation(r) }), // a new one with station 0
+		"station-use":    withStation((*Show).useStation),
+		"station-remove": withStation((*Show).removeStation),
+		// Only for the window in which the person changes it.
+		"station-password": withStation(func(s *Show, st *Station, _ *request) reply {
+			return reply{"ok": true, "password": s.passwords[st.key()]}
+		}),
 
 		// the running order
 		"add": func(s *Show, _ *client, r *request, answer func(reply)) reply {
@@ -446,11 +463,11 @@ func (s *Show) added(what string, lines []*Line, bad []string, after int64, answ
 func (s *Show) change(some json.RawMessage) reply {
 	was := s.set
 	set := s.set
-	set.Jingles = nil // They have a request of their own.
+	set.Jingles, set.Stations = nil, nil // They have requests of their own.
 	if err := json.Unmarshal(some, &set); err != nil {
 		return reply{"ok": false, "why": "not-understood", "detail": err.Error()}
 	}
-	set.Jingles, set.Station = was.Jingles, was.Station // The station too.
+	set.Jingles, set.Stations = was.Jingles, was.Stations
 	set.tidy()
 	s.set, s.newSet = set, true
 	s.saveSettings()

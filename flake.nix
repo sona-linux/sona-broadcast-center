@@ -7,7 +7,7 @@
     let
       system = "x86_64-linux";
       pkgs = nixpkgs.legacyPackages.${system};
-      package = pkgs.callPackage ./package.nix { src = self; };
+      package = pkgs.callPackage ./package.nix { broadcastSource = self; };
     in
     {
       packages.${system} = {

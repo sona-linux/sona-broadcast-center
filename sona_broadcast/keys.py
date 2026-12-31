@@ -25,7 +25,7 @@ Action = namedtuple("Action", "name words keys part row about")
 ACTIONS = [
     # The show
     Action("broadcast", "_Go on air", ["Control+B"], "", "show",
-           "Connects to your station, so that listeners hear the show. The same key takes you off the air."),
+           "Connects to your stations, so that listeners hear the show. The same key takes you off the air."),
     Action("next", "Ne_xt song", ["Space"], "", "show", "Starts the next song now. What is playing fades out."),
     Action("stop", "_Stop", ["Control+BackSpace"], "", "show", "Stops everything that plays, fading out. You stay connected to your station."),
     Action("stop_now", "S_top at once", ["Control+Shift+BackSpace"], "", "show", "The same without fading."),
@@ -82,8 +82,8 @@ ACTIONS = [
            "Puts a sound file on the selected function key."),
     Action("clear_jingle", "_Take it off", ["Delete"], "jingles", "jingle", "Makes the selected function key empty."),
     # The rest
-    Action("station", "_Your station", ["Control+Shift+B"], "", "rest",
-           "The address and the password of the station you send to. It is set once."),
+    Action("station", "_Your stations", ["Control+Shift+B"], "", "rest",
+           "The list of stations your show can go to: add, change and remove them, and choose which ones are used."),
     Action("settings", "S_ettings", ["Control+Comma"], "", "rest",
            "The headphones, the microphone, how songs follow each other, and what is said."),
     Action("all_buttons", "Show all _buttons", ["Control+Shift+K"], "", "rest",
@@ -160,6 +160,9 @@ Control+K puts a talk break between two songs: the music stops there and waits f
 end, Control+B again takes you off the air.
 The first time, Control+B asks for the address and the password of your station. Listeners hear you only after "You are \
 on the air" was said. When the connection is lost, that is said, and it is tried again by itself.
+You can have several stations. Control+Shift+B opens the list of them. Space there says whether a station is used, and \
+Control+B sends your show to all that are used, at the same time. Control+N adds a station, Enter changes one, and Delete \
+removes it. To hear or see a password, change the station and check "Show the password".
 
 Two short beeps mean that the song ends in 10 seconds. Only you hear them. In the settings you can make that up to 2 \
 minutes, or switch it off.

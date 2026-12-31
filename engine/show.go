@@ -2,6 +2,7 @@ package main
 
 import (
 	"errors"
+	"maps"
 	"math"
 	"os"
 	"path/filepath"
@@ -72,6 +73,7 @@ type Note struct {
 	Seconds float64   `json:"seconds,omitempty"`
 	Output  string    `json:"output,omitempty"`
 	Station string    `json:"station,omitempty"`
+	Still   bool      `json:"still,omitempty"` // another station has the show
 	Why     string    `json:"why,omitempty"`
 }
 
@@ -119,8 +121,8 @@ type Show struct {
 	quietSince time.Time // since when nothing followed the last song
 	outputs    map[string]*retry
 
-	stream     *Stream // the way to the station, while the person wants to be on the air
-	password   string
+	streams    map[int64]*Stream // the ways to the stations, while the person wants to be on the air
+	passwords  map[string]string
 	retryFirst time.Duration // how soon a station that is gone is tried again
 	titles     atomic.Int64  // goes up with each title, so that an old one is given up
 	newStream  bool
@@ -144,6 +146,7 @@ func NewShow(mix *Mixer, settingsFile, keptFile string) *Show {
 		jingles: map[int]*Jingle{}, ringing: map[int]*Voice{},
 		outputs: map[string]*retry{"monitor": {}, "cue": {}, "program": {}},
 		windows: map[*client]bool{}, retryFirst: retryFirst,
+		streams: map[int64]*Stream{}, passwords: map[string]string{},
 	}
 }
 
@@ -166,10 +169,13 @@ func (s *Show) Load() {
 			s.tell(Note{What: "unreadable-settings", Why: err.Error(), Urgent: true})
 		}
 	}
-	s.password = kept.Password
+	if kept.Passwords != nil {
+		s.passwords = kept.Passwords
+	}
 	if len(s.notes) > 0 && s.set.Jingles == nil {
 		s.set = defaults()
 	}
+	s.takeOldStation(kept.Password)
 	s.set.tidy()
 	for _, l := range s.lines {
 		l.ID = s.newID()
@@ -216,11 +222,13 @@ func (s *Show) Run() {
 		}
 		s.flush()
 	}
-	if x := s.stream; x != nil {
-		s.leaveAir()
+	last := slices.Collect(maps.Values(s.streams))
+	s.leaveAir()
+	enough := time.After(3 * time.Second)
+	for _, x := range last {
 		select {
 		case <-x.done:
-		case <-time.After(3 * time.Second):
+		case <-enough:
 		}
 	}
 	s.save()
@@ -984,7 +992,7 @@ func (s *Show) tick() {
 	if s.keep && now.Sub(s.kept) > time.Second {
 		s.save()
 	}
-	idle := s.cur == nil && len(s.ringing) == 0 && !s.micOn && s.stream == nil
+	idle := s.cur == nil && len(s.ringing) == 0 && !s.micOn && len(s.streams) == 0
 	if len(s.windows) == 0 && idle && now.Sub(s.aloneSince) > aloneFor {
 		s.over = true
 	}

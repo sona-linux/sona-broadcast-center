@@ -137,8 +137,10 @@ WHY = {
     "permission": "You may not open that file.",
     "no-sound": "There is no sound in that file.",
     "no-microphone": "There is no microphone.",
-    "no-station": "Your station is not set up yet.",
-    "no-password": "The password of your station is missing.",
+    "no-station": "No station is set up yet.",
+    "no-station-used": "No station is used. Control+Shift+B opens your stations, and Space there uses one.",
+    "no-password": "The password of the station is missing. Control+Shift+B opens your stations.",
+    "gone-station": "That station is not there any more.",
     "login": "The station refused the user name or the password.",
     "mount-busy": "Somebody else, or your last connection, is still on the air there.",
     "no-mount": "The station does not know that mount point.",
@@ -169,13 +171,37 @@ def why(reason):
 
 def stream(s):
     """Whether listeners hear the show, as a sentence."""
-    if s["state"] == "on":
-        return f"You are on the air at {s['station']}."
+    some = s.get("stations") or []
+    there = [one["station"] for one in some if one["state"] == "on"]
+    if there:
+        out = f"You are on the air at {both(there)}."
+        for one in some:
+            if one["state"] == "connecting":
+                out += f" {one['station']} is being connected."
+            elif one["state"] == "retrying":
+                out += f" {one['station']} is NOT connected, and is tried again. {why(one.get('why'))}"
+        return out
     if s["state"] == "connecting":
         return "Connecting. You are not on the air yet."
     if s["state"] == "retrying":
-        return f"You are OFF the air, and it is tried again. {why(s.get('why'))}"
+        return f"You are OFF the air, and it is tried again. {why(next((o.get('why') for o in some if o.get('why')), None))}"
     return "You are not on the air."
+
+
+def both(names):
+    """Names one after the other, as in a sentence."""
+    return " and ".join(filter(None, (", ".join(names[:-1]), names[-1])))
+
+
+def called(station):
+    return station["name"] or station["host"]
+
+
+def station(s, state):
+    """A line in the list of stations. state is what stream() has of it, or None."""
+    now = {"on": ", on the air now", "connecting": ", being connected", "retrying": ", NOT connected, it is tried again"}
+    return (f"{called(s)}, {'used' if s['use'] else 'not used'}{now[state] if state else ''}. "
+            f"{s['host']}, port {s['port']}, {s['mount']}")
 
 
 def note(n, automatic=True):
@@ -205,13 +231,20 @@ def note(n, automatic=True):
         return ("Nothing is playing" + (f". Space plays {name(following)}." if following else "."),) * 2
     if what.startswith("stream-"):
         because, at = why(n.get("why")), n.get("station", "your station")
+        if n.get("still"):      # Another station has the show.
+            return ({"stream-on": f"You are on the air at {at} too.",
+                     "stream-back": f"{at} has your show again.",
+                     "stream-failed": f"{at} does not have your show yet. {because} It is tried again.",
+                     "stream-lost": f"{at} lost your show. {because} It is tried again. You are still on the air elsewhere.",
+                     "stream-still": f"{at} still does not have your show. {because} It is tried again.",
+                     "stream-refused": f"{at} does not get your show. {because}"}[what],) * 2
         return ({"stream-on": f"You are on the air at {at}.",
                  "stream-back": f"You are back on the air at {at}.",
-                 "stream-failed": f"Not on the air yet. {because} It is tried again.",
+                 "stream-failed": f"Not on the air at {at} yet. {because} It is tried again.",
                  "stream-lost": f"You are off the air. {because} It is tried again. Your show goes on here.",
                  "stream-still": f"Still off the air. {because} It is tried again.",
-                 "stream-refused": f"Not on the air. {because} Control+Shift+B opens the settings of your station.",
-                 "stream-losing": "The internet is too slow. Listeners are missing some of the sound."}[what],) * 2
+                 "stream-refused": f"Not on the air at {at}. {because} Control+Shift+B opens your stations.",
+                 "stream-losing": f"The internet is too slow. Listeners of {at} are missing some of the sound."}[what],) * 2
     if what == "listen-over":
         return "", ""
     if what == "mic-again":

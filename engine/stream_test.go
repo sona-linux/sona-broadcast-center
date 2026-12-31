@@ -72,11 +72,17 @@ func newServer(t *testing.T, answers ...string) *server {
 
 const taken = "HTTP/1.1 100 Continue\r\n\r\n"
 
-func (r *rig) station(v *server, password string) {
+func (r *rig) station(v *server, password string) int64 {
+	r.t.Helper()
+	return r.named(v, password, `My\r\nStation`)
+}
+
+func (r *rig) named(v *server, password, name string) int64 {
 	r.t.Helper()
 	port := v.l.Addr().(*net.TCPAddr).Port
-	r.must(request{Do: "station", Password: &password, Settings: []byte(`{"host": "127.0.0.1", "port": ` +
-		strconv.Itoa(port) + `, "mount": "live", "name": "My\r\nStation"}`)})
+	a := r.must(request{Do: "station", Password: &password, Settings: []byte(`{"host": "127.0.0.1", "port": ` +
+		strconv.Itoa(port) + `, "mount": "live", "name": "` + name + `"}`)})
+	return int64(a["station"].(float64))
 }
 
 // until plays on in real time until something was told.
@@ -115,6 +121,7 @@ func TestOnTheAir(t *testing.T) {
 		}
 		r.must(request{Do: "station", Settings: []byte(`{"host": "127.0.0.1"}`)})
 	}
+	r.s.set.Stations = nil
 	v := newServer(t, taken)
 	r.station(v, "hush")
 	if a := r.ask(request{Do: "hello"}); a["stream"].(map[string]any)["state"] != "off" {
@@ -145,7 +152,7 @@ func TestOnTheAir(t *testing.T) {
 		t.Fatal(n)
 	}
 	r.until("stream-back")
-	x := r.s.stream
+	x := r.s.streams[1]
 	r.must(request{Do: "broadcast"})
 	receive(t, x.done, "the end")
 	if len(r.s.mix.sinks) != 0 {
@@ -162,8 +169,8 @@ func TestOnTheAir(t *testing.T) {
 	}
 	again := NewShow(NewMixer(), r.s.settingsFile, r.s.keptFile)
 	again.Load()
-	if again.password != "hush" || again.set.Station.Mount != "/live" {
-		t.Fatal(again.set.Station)
+	if again.passwords["1"] != "hush" || again.set.Stations[0].Mount != "/live" {
+		t.Fatal(again.set.Stations)
 	}
 }
 
@@ -175,7 +182,7 @@ func TestTheStationRefuses(t *testing.T) {
 	if n := r.until("stream-refused"); n.Why != "login" {
 		t.Fatal(n)
 	}
-	if r.s.stream != nil {
+	if len(r.s.streams) != 0 {
 		t.Fatal("it tries again")
 	}
 }
@@ -227,4 +234,87 @@ func TestNoServer(t *testing.T) {
 		t.Fatal(n)
 	}
 	r.must(request{Do: "broadcast"})
+}
+
+// Several stations get the same show; each comes and goes for itself.
+func TestSeveralStations(t *testing.T) {
+	r := newRig(t)
+	r.s.retryFirst = 50 * time.Millisecond
+	one, two, three := newServer(t, taken), newServer(t, taken), newServer(t, taken)
+	a, b, c := r.named(one, "first", "One"), r.named(two, "second", "Two"), r.named(three, "third", "Three")
+	r.must(request{Do: "station-use", Station: c})
+	state := func() string { return r.s.streamNow()["state"].(string) }
+	r.must(request{Do: "broadcast", On: true})
+	first, second := r.until("stream-on"), Note{}
+	if len(r.s.streams) != 2 {
+		t.Fatal("the ones that are used get the show, but these do:", r.s.streams)
+	}
+	for id, v := range map[int64]*server{a: one, b: two} {
+		_, password, _ := receive(t, v.asked, "the request").BasicAuth()
+		if password != r.s.passwords[(&Station{ID: id}).key()] {
+			t.Fatal(id, "got the password", password)
+		}
+	}
+	for end := time.Now().Add(5 * time.Second); second.Station == "" && r.s.streams[a].state+r.s.streams[b].state != "onon"; {
+		if r.play(0.05); time.Now().After(end) {
+			t.Fatal("only", first.Station, "is on the air")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	// One is cut: the other has the show, and so the person is on the air.
+	r.said("")
+	receive(t, two.conns, "the connection").Close()
+	if n := r.until("stream-lost"); n.Station != "Two" || !n.Still || state() != "on" {
+		t.Fatal(n, state())
+	}
+	r.until("stream-back")
+	// On the air, a change counts at once.
+	r.must(request{Do: "station-use", Station: c, On: true})
+	if n := r.until("stream-on"); n.Station != "Three" {
+		t.Fatal(n)
+	}
+	r.must(request{Do: "station-use", Station: a})
+	r.must(request{Do: "station-remove", Station: b})
+	if len(r.s.streams) != 1 || r.s.streams[c] == nil || r.s.passwords["2"] != "" || len(r.s.set.Stations) != 2 {
+		t.Fatal(r.s.streams, r.s.set.Stations)
+	}
+	if n := r.ask(request{Do: "station-password", Station: c}); n["password"] != "third" {
+		t.Fatal(n)
+	}
+	if n := r.ask(request{Do: "station-password", Station: b}); n["why"] != "gone-station" {
+		t.Fatal(n)
+	}
+	r.must(request{Do: "broadcast"})
+	if state() != "off" {
+		t.Fatal(state())
+	}
+	r.must(request{Do: "station-use", Station: c})
+	if n := r.ask(request{Do: "broadcast", On: true}); n["why"] != "no-station-used" {
+		t.Fatal(n)
+	}
+	// What the window sends as settings never touches the stations.
+	r.must(request{Do: "set", Settings: []byte(`{"stations": [{"host": "elsewhere"}], "fade": 2}`)})
+	if r.s.set.Stations[0].Host != "127.0.0.1" || len(r.s.set.Stations) != 2 {
+		t.Fatal(r.s.set.Stations)
+	}
+}
+
+// The one station of version 0.1.0 is taken over, with its password.
+func TestTheOldStation(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	settings, passwords := filepath.Join(dir, "settings.json"), filepath.Join(dir, "station-password.json")
+	os.WriteFile(settings, []byte(`{"fade": 3, "station": {"name": "Old", "host": "radio.example", "port": 8001, "mount": "/a",
+		"https": true, "format": "aac", "bitrate": 96}, "jingles": {}}`), 0o600)
+	os.WriteFile(passwords, []byte(`{"password": "hush"}`), 0o600)
+	for range 2 { // and it stays
+		s := NewShow(NewMixer(), settings, filepath.Join(dir, "show.json"))
+		s.Load()
+		if len(s.set.Stations) != 1 || s.passwords["1"] != "hush" || s.set.Fade != 3 {
+			t.Fatal(s.set, len(s.passwords))
+		}
+		if st := s.set.Stations[0]; !st.Use || st.ID != 1 || st.Port != 8001 || st.Format != "aac" || !st.HTTPS || st.Name != "Old" {
+			t.Fatal(st)
+		}
+	}
 }
