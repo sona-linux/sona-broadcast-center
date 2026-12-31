@@ -1,0 +1,410 @@
+"""The window as a person uses it: with keys, in a display of its own, next to
+the real file manager (Caja).
+
+    tests/private.sh python3 tests/window_test.py PROGRAM PART
+
+The parts can run at the same time: show, paste, jingles, crash, station,
+breaks. What the
+window gives the screen reader to say is in a log; what is true is asked from
+the engine, as a second window would."""
+
+import os
+import signal
+import subprocess
+import sys
+import time
+
+from rig import Engine, Heard, Sound, Station, check, finish, out, proved_private, song, start, wait_for
+
+SAID = "/tmp/said"
+
+
+class Screen:
+    def __init__(self):
+        os.environ["GSETTINGS_BACKEND"] = "memory"
+        os.environ["SONA_SAY_LOG"] = SAID
+        os.environ["NO_AT_BRIDGE"] = "1"
+        open(SAID, "w").close()
+        start("Xvfb", ":7", "-screen", "0", "1280x900x24", "-nolisten", "tcp", log="screen.log")
+        os.environ["DISPLAY"] = ":7"
+        if not wait_for(lambda: out("xdotool", "getdisplaygeometry")):
+            raise SystemExit("There is no display.")
+        start("openbox", log="screen.log")
+        time.sleep(0.5)
+
+    def windows(self, name):
+        return out("xdotool", "search", "--onlyvisible", "--name", name).split()
+
+    def front(self, name):
+        """Goes to a window and waits until it has the keyboard."""
+        def there():
+            found = self.windows(name)
+            if not found:
+                return False
+            subprocess.run(["xdotool", "windowactivate", "--sync", found[-1]], capture_output=True, timeout=10)
+            return out("xdotool", "getactivewindow").strip() == found[-1]
+        if not wait_for(there, 15):
+            raise SystemExit(f"There is no window called {name}.")
+        time.sleep(0.2)
+
+    def key(self, *keys, wait=0.25):
+        for k in keys:
+            subprocess.run(["xdotool", "key", "--clearmodifiers", k], timeout=10)
+            time.sleep(wait)
+
+    def type(self, text):
+        subprocess.run(["xdotool", "type", "--delay", "20", text], timeout=20)
+
+    def said(self):
+        with open(SAID, encoding="utf-8") as f:
+            return [line.rstrip("\n").split("|", 1)[1] for line in f if line.startswith(("SAY|", "READ|"))]
+
+    def hears(self, words, seconds=6):
+        """Whether something with these words was said since the last time."""
+        def look():
+            for i, s in enumerate(self.said()[self.at:]):
+                if words in s:
+                    self.at += i + 1
+                    return True
+            return False
+        good = wait_for(look, seconds)
+        return check(good, f"says: {words}", self.said()[self.at:])
+
+    at = 0
+
+
+def begin(program):
+    s = Sound(("speakers",))
+    d = Screen()
+    p = start(program, log="window.log")
+    d.front("Sona Broadcast Center")
+    e = Engine(None)
+    e.connect()
+    return s, d, p, e
+
+
+def titles(e):
+    return " ".join(x["title"] for x in e.ask("hello")["order"]["lines"])
+
+
+def order(e, wanted, what):
+    return check(wait_for(lambda: titles(e) == wanted, 5), what, titles(e))
+
+
+def end():
+    for log in ("window.log", "screen.log"):
+        with open("/tmp/" + log) as f:
+            bad = [x for x in f if any(w in x for w in ("Traceback", "Error:", "CRITICAL", "Gtk-WARNING")) and "caja" not in x]
+        check(not bad, f"nothing went wrong in {log}", "".join(bad)[:1500])
+    finish()
+
+
+def show(program):
+    _s, d, _p, e = begin(program)
+    d.hears("The running order is empty")
+    songs = [song(f"{n}.flac", 400, 30, title=n, artist="A") for n in ("one", "two", "three", "four")]
+    e.ask("add", paths=songs)
+    order(e, "one two three four", "four songs are there")
+    d.key("space")
+    d.hears("one, A, 0:30")
+    d.key("ctrl+i")
+    d.hears("You are not on the air. Playing: one by A")
+    d.key("ctrl+t")
+    d.hears("seconds")
+    d.key("Down", "Down", "Down", "Return")
+    d.hears("Next: four by A.")
+    order(e, "one four two three", "Enter makes a song the next one")
+    d.key("alt+Down")
+    d.hears("After two.")
+    d.key("alt+Up")
+    d.hears("Before two.")
+    order(e, "one four two three", "a song moves down and up")
+    d.key("Delete")
+    d.hears("Removed: four by A.")
+    d.key("ctrl+z")
+    d.hears("Removing is undone.")
+    order(e, "one four two three", "a removed song comes back")
+    d.key("ctrl+shift+a")
+    d.hears("Automatic off")
+    d.key("ctrl+shift+a")
+    d.hears("Automatic on.")
+    d.key("ctrl+m")
+    check(wait_for(lambda: e.ask("hello")["air"]["microphone"], 3), "Control+M opens the microphone")
+    d.key("ctrl+m")
+    check(wait_for(lambda: not e.ask("hello")["air"]["microphone"], 3), "M closes it")
+    d.key("ctrl+e")
+    d.hears("3 songs to come")
+    d.key("ctrl+f")
+    d.type("three")
+    d.key("Return", "ctrl+Return", wait=0.6)
+    d.hears("three, A, 0:30")
+    d.key("ctrl+shift+k")
+    d.hears("All buttons are shown.")
+    # In a row of buttons Space presses the button, and does not start a song.
+    d.key("alt+1", "Tab", "Right", "Right")
+    on_air = e.ask("hello")["air"]["line"]
+    d.key("space")
+    check(e.ask("hello")["air"].get("listening"), "Tab, Right, Right and Space listen ahead")
+    d.key("Escape")
+    check(not e.ask("hello")["air"].get("listening"), "Escape stops it")
+    check(e.ask("hello")["air"]["line"] == on_air, "and the show has not changed")
+    d.key("alt+1", "ctrl+BackSpace")
+    d.hears("Stopped.")
+    d.key("ctrl+h", wait=0.8)
+    check(d.windows("Help for Sona"), "Control+H opens the help")
+    d.key("Escape", wait=0.5)
+    d.key("ctrl+comma", wait=1)
+    check(d.windows("Settings"), "the settings open")
+    d.key("Escape", wait=0.5)
+    d.key("ctrl+q", wait=1)
+    check(not d.windows("Sona Broadcast"), "Control+Q closes the window when nothing is playing")
+
+
+def folder(name, *files):
+    os.makedirs(f"/tmp/{name}", exist_ok=True)
+    for n, seconds in files:
+        song(f"{name}/{n}.flac", 400, seconds, title=n)
+    return f"/tmp/{name}"
+
+
+def paste(program):
+    _s, d, _p, e = begin(program)
+    d.hears("The running order is empty")
+    d.key("ctrl+v")
+    d.hears("There are no songs or folders to paste.")
+    folder("Songs to pick", ("a", 5), ("b", 5), ("c", 5))
+    folder("Shows/Älbum & more #1", ("2 y", 5), ("10 z", 5))
+    # On a disk of its own: the others can only be read here, and Caja takes
+    # /tmp for a part of them.
+    empty = "/dev/shm/Empty place"
+    os.makedirs(empty)
+    ours = "Sona Broadcast Center"
+    # One file, then all of them, then a folder, from the real file manager.
+    start("caja", "--no-desktop", "--browser", "/tmp/Songs to pick", log="caja.log")
+    d.front("Songs to pick")
+    time.sleep(2)
+    d.key("Home", "ctrl+c", wait=0.5)
+    d.front(ours)
+    d.key("ctrl+v")
+    d.hears("Added: a. It is next.")
+    d.front("Songs to pick")
+    d.key("ctrl+a", "ctrl+c", wait=0.5)
+    d.front(ours)
+    d.key("ctrl+v")
+    d.hears("Added 3 songs, 15 seconds, after a.")
+    order(e, "a a b c", "all songs of a folder can be copied and pasted")
+    start("caja", "--no-desktop", "--browser", "/tmp/Shows", log="caja.log")
+    d.front("Shows")
+    time.sleep(2)
+    d.key("ctrl+a", "ctrl+c", wait=0.5)
+    d.front(ours)
+    d.key("End", "ctrl+v")
+    d.hears("Added 2 songs, 10 seconds, after c.")
+    order(e, "a a b c 2 y 10 z", "a whole folder can be pasted, in the order of its names")
+    # Cut in the file manager: the files stay.
+    d.front("Songs to pick")
+    d.key("Home", "ctrl+x", wait=0.5)
+    d.front(ours)
+    d.key("ctrl+v")
+    d.hears("Added: a")
+    check(os.path.exists("/tmp/Songs to pick/a.flac"), "a file that was cut in the file manager stays")
+    d.key("ctrl+z")
+    d.hears("Adding is undone.")
+    # Inside: copy two, paste them at the end.
+    d.key("Home", "Down", "shift+Down")
+    d.hears("2 selected")
+    d.key("ctrl+c")
+    d.hears("Copied: 2 songs.")
+    d.key("End", "ctrl+v")
+    d.hears("Added 2 songs")
+    order(e, "a a b c 2 y 10 z a b", "songs are copied inside the running order")
+    # Cut two, paste them in the middle, once.
+    d.key("End", "shift+Up", "ctrl+x")
+    d.hears("Cut: 2 songs.")
+    order(e, "a a b c 2 y 10 z a b", "what is cut stays until it is pasted")
+    d.key("Home", "ctrl+v")
+    d.hears("Moved: 2 songs.")
+    order(e, "a a b a b c 2 y 10 z", "songs are moved with cut and paste")
+    d.key("ctrl+v")
+    d.hears("There are no songs or folders to paste.")
+    # Out, into a folder of the file manager.
+    d.key("End", "ctrl+c")
+    d.hears("Copied: 10 z.")
+    start("caja", "--no-desktop", "--browser", empty, log="caja.log")
+    d.front("Empty place")
+    time.sleep(2)
+    d.key("ctrl+v")
+    check(wait_for(lambda: os.listdir(empty) == ["10 z.flac"], 6), "a song is copied into a folder", os.listdir(empty))
+    check(os.path.exists("/tmp/Shows/Älbum & more #1/10 z.flac"), "and stays where it was")
+    # Cut here, pasted there: nobody's music is moved.
+    d.front(ours)
+    d.key("Home", "ctrl+x")
+    d.hears("Cut: a.")
+    d.front("Empty place")
+    d.key("ctrl+v", wait=1.5)
+    check(os.listdir(empty) == ["10 z.flac"] and len(os.listdir("/tmp/Songs to pick")) == 3,
+          "what is cut here moves no files", os.listdir(empty))
+
+
+def jingles(program):
+    _s, d, _p, e = begin(program)
+    d.hears("The running order is empty")
+    folder("Jingles", ("bell", 3))
+    start("caja", "--no-desktop", "--browser", "/tmp/Jingles", log="caja.log")
+    d.front("Jingles")
+    time.sleep(2)
+    d.key("ctrl+a", "ctrl+c", wait=0.5)
+    d.front("Sona Broadcast Center")
+    d.key("alt+2", "Down", "ctrl+v")
+    d.hears("F2: bell.")
+    check(wait_for(lambda: [j["key"] for j in e.ask("hello")["jingles"]] == [2], 3), "a sound is pasted on F2")
+    d.key("alt+1", "F2")
+    check(e.ask("hello")["air"]["jingles"] == [2], "F2 plays it")
+    d.key("F2")
+    check(wait_for(lambda: e.ask("hello")["air"]["jingles"] == [], 3), "F2 stops it")
+    d.key("ctrl+F5")
+    d.hears("Nothing is on that key.")
+    d.key("alt+2", "ctrl+c")
+    d.hears("Copied: bell.")
+    d.key("alt+1", "ctrl+v")
+    d.hears("Added: bell. It is next.")
+    d.key("alt+2", "Delete")
+    d.hears("F2 is empty now.")
+
+
+def crash(program):
+    _s, d, p, e = begin(program)
+    d.hears("The running order is empty")
+    e.ask("add", paths=[song(f"{n}.flac", 400, 60, title=n) for n in ("one", "two")])
+    d.key("space")
+    d.hears("one, 1:00")
+    before = e.ask("hello")["air"]["position"]
+    p.send_signal(signal.SIGKILL)
+    p.wait(5)
+    time.sleep(1)
+    check(e.ask("hello")["air"]["position"] > before + 0.7, "the show goes on when the window is killed")
+    q = start(program, log="window.log")
+    d.front("Sona Broadcast Center")
+    d.hears("Playing: one")
+    d.key("ctrl+q", wait=1)
+    check(d.windows("The show is still running"), "it asks before it closes")
+    d.key("Return")
+    check(wait_for(lambda: q.poll() is not None, 5), "the window closes")
+    check(e.ask("hello")["air"].get("line"), "and the show goes on")
+    # The sound part is killed: the window brings it back with its songs.
+    start(program, log="window.log")
+    d.front("Sona Broadcast Center")
+    d.hears("Playing: one")
+    pid = engine_pid()
+    os.kill(pid, signal.SIGKILL)
+    d.hears("The sound part stopped")
+    d.hears("to come. Nothing is playing.")
+
+
+def station(program):
+    """Going on air for the first time, with the keyboard only."""
+    _s, d, _p, e = begin(program)
+    server = Station()
+    d.hears("The running order is empty")
+    e.ask("add", paths=[song("one.flac", 400, 60, title="one")])
+    # The buttons: only the important ones, and each can be reached.
+    d.key("alt+1", "shift+Tab", "space", wait=0.8)
+    check(d.windows("Your station"), "the first button is Go on air, and asks for the station")
+    d.key("Return", wait=0.8)
+    check(d.windows("The address is missing"), "it says what is missing")
+    d.key("Return", wait=0.5)
+    d.type(f"http://127.0.0.1:{server.PORT}/live")
+    d.key("alt+w")
+    d.type(server.PASSWORD)
+    d.key("alt+n")
+    d.type("Test Radio")
+    d.key("Return")
+    d.hears("Connecting.")
+    d.hears("You are on the air at Test Radio.")
+    d.key("alt+1", "space")
+    d.hears("one, 1:00")
+    server.listen("heard", 3).wait(20)
+    check(sum(b - a for a, b in Heard("/tmp/heard.raw", (400,)).when(400)) > 2, "listeners hear the song")
+    d.key("ctrl+i")
+    d.hears("You are on the air at Test Radio. Playing: one")
+    server.end()
+    d.hears("You are off the air.")
+    server.begin()
+    d.hears("You are back on the air at Test Radio.", 20)
+    d.key("ctrl+b", wait=0.6)
+    check(d.windows("Go off the air"), "it asks before it goes off the air")
+    d.key("Return", wait=0.5)
+    check(e.ask("hello")["stream"]["state"] == "on", "Enter stays on the air")
+    d.key("ctrl+b", wait=0.6)
+    d.key("alt+g")
+    d.hears("You are off the air.")
+    check(e.ask("hello")["stream"]["state"] == "off", "and Alt+G goes off")
+    check(e.ask("hello")["air"].get("line"), "the song plays on")
+    # The second time nothing is asked.
+    d.key("ctrl+b")
+    d.hears("You are on the air at Test Radio.")
+    # The password is not shown again, and stays when the field is left empty.
+    d.key("ctrl+shift+b", wait=0.8)
+    d.key("Return")
+    d.hears("Saved. It connects again")
+    d.hears("You are on the air at Test Radio.")
+
+
+def breaks(program):
+    """A place to talk between two songs."""
+    _s, d, _p, e = begin(program)
+    d.hears("The running order is empty")
+    e.ask("add", paths=[song(f"{n}.flac", 400, 5, title=n) for n in ("one", "two")])
+    order(e, "one two", "two songs are there")
+    d.key("Home", "ctrl+k")
+    d.hears("Talk break added after one.")
+    order(e, "one Talk break two", "the break is between them")
+    d.key("ctrl+l")
+    d.hears("That is a talk break.")
+    d.key("ctrl+e")
+    d.hears("2 songs to come")
+    d.key("Home", "space")
+    d.hears("one, 0:05")
+    d.hears("Talk break. Then two.", 12)
+    time.sleep(1.5)
+    check(not e.ask("hello")["air"].get("line"), "nothing plays while there is time to talk")
+    d.key("space")
+    d.hears("two, 0:05")
+    # The key for a whole break.
+    d.key("ctrl+shift+t", wait=0.5)
+    now = e.ask("hello")["air"]
+    check(now["microphone"] and not now.get("line"), "Control+Shift+T stops the music and opens the microphone", now)
+    e.ask("add", paths=["/tmp/one.flac"], after=e.ask("hello")["order"]["lines"][-1]["id"])
+    d.key("ctrl+shift+t", wait=0.5)
+    now = e.ask("hello")["air"]
+    check(not now["microphone"] and now.get("line"), "and again: the next song plays", now)
+    d.key("ctrl+z", "ctrl+BackSpace")
+    d.hears("Stopped.")
+    d.key("ctrl+Delete")
+    e.ask("add", paths=["/tmp/one.flac", "", "/tmp/two.flac"])
+    order(e, "one Talk break two", "a new order")
+    # Copied and moved like a song.
+    d.key("Home", "Down", "ctrl+c")
+    d.hears("Copied: Talk break.")
+    d.key("End", "ctrl+v")
+    order(e, "one Talk break two Talk break", "a break can be copied")
+    d.key("ctrl+x")
+    d.hears("Cut: Talk break.")
+
+
+def engine_pid():
+    for n in os.listdir("/proc"):
+        if n.isdigit():
+            try:
+                with open(f"/proc/{n}/cmdline", "rb") as f:
+                    if b"sona-broadcast-engine" in f.read().split(b"\0")[0]:
+                        return int(n)
+            except OSError:
+                pass
+    raise SystemExit("The engine does not run.")
+
+
+if __name__ == "__main__":
+    proved_private()
+    {"show": show, "paste": paste, "jingles": jingles, "crash": crash, "station": station, "breaks": breaks}[sys.argv[2]](os.path.realpath(sys.argv[1]))
+    end()

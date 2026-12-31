@@ -1,0 +1,800 @@
+"""The window. It shows what the sound part tells and passes on what the person
+wants. It decides nothing about the show, so it can go and come back.
+
+Copyright (C) 2026 Chase and the Sona team. GPL-3.0-or-later.
+"""
+
+import os
+import time
+
+import gi
+
+gi.require_version("Gtk", "3.0")
+gi.require_version("Gdk", "3.0")
+from gi.repository import Gdk, GLib, Gtk  # noqa: E402
+
+from . import dialogs, keys, speech, words  # noqa: E402
+from .clipboard import Clipboard  # noqa: E402
+from .engine import PROTOCOL, Engine  # noqa: E402
+from .widgets import Buttons, List, scrolled  # noqa: E402
+
+MESSAGES = 500          # as many as the sound part keeps
+SLOW = 1200             # milliseconds after which it is said that something takes a while
+
+
+class Window(Gtk.ApplicationWindow):
+    def __init__(self, app):
+        super().__init__(application=app, title="Sona Broadcast Center", default_width=980, default_height=720,
+                         icon_name="sona-broadcast")
+        self.order, self.position = [], 0
+        self.air = {"automatic": True, "microphone": False, "jingles": []}
+        self.jingles, self.settings = {}, {}
+        self.stream = {"state": "off"}
+        self.entries = {}               # the entries of the menus, by their actions
+        self.folder = None              # where files were chosen last
+        self.sought = ""
+        self.down = set()               # keys that are held
+        self.waiting = []               # for the next running order
+        self.ready = False
+        self.broken = []                # when the sound part went away
+        self.session = f"{os.getpid()}-{time.time()}"
+        self.board = Clipboard(self)
+        self.build()
+        self.engine = Engine(self.told, self.lost)
+        self.connect("key-press-event", self.on_key)
+        self.connect("key-release-event", self.on_release)
+        self.connect("focus-out-event", lambda *_a: self.down.clear())
+        self.connect("delete-event", lambda *_a: self.act_close() or True)
+        self.show_all()
+        self.show_buttons()
+        self.order_list.grab_focus()
+        self.engine.begin(self.hello)
+
+    # ----- what it is made of -----
+
+    def build(self):
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6, margin=6)
+        bar = Gtk.MenuBar()
+        self.rows = {}
+        self.buttons = {}
+        for title, row in keys.MENUS:
+            menu = Gtk.Menu()
+            for action in keys.ACTIONS:
+                if action.row == row:
+                    self.entries[action.name] = self.entry(action)
+                    menu.append(self.entries[action.name])
+            top = Gtk.MenuItem(label=title, use_underline=True, submenu=menu)
+            bar.append(top)
+            self.rows[row] = Buttons(keys.plain(title))
+            for action in keys.ACTIONS:
+                if action.row == row:
+                    self.rows[row].add_button(self.button(action))
+        box.pack_start(bar, False, False, 0)
+        self.now = Gtk.Label(xalign=0, wrap=True, selectable=False)
+        box.pack_start(self.now, False, False, 0)
+        box.pack_start(self.rows["show"], False, False, 0)
+        self.order_list = List("Running order", several=True)
+        self.order_list.connect("row-activated", lambda *_a: self.do("play"))
+        self.order_list.connect("button-press-event", self.on_mouse)
+        self.order_list.connect("popup-menu", self.popup)
+        box.pack_start(scrolled(self.order_list), True, True, 0)
+        box.pack_start(self.rows["song"], False, False, 0)
+        box.pack_start(self.rows["order"], False, False, 0)
+        self.jingle_list = List("Jingles")
+        self.jingle_list.connect("row-activated", lambda *_a: self.do("jingle"))
+        box.pack_start(scrolled(self.jingle_list, 120), False, False, 0)
+        box.pack_start(self.rows["jingle"], False, False, 0)
+        self.message_list = List("Messages")
+        box.pack_start(scrolled(self.message_list, 90), False, False, 0)
+        box.pack_start(self.rows["rest"], False, False, 0)
+        self.messages = []
+        self.message_number = 0
+        self.show_jingles()
+        self.add(box)
+
+    def entry(self, action):
+        item = Gtk.MenuItem(use_underline=True, label=f"{action.words}  ({keys.shown(action.keys[0])})")
+        # After the menu has closed, so that the keyboard is back in its list.
+        item.connect("activate", lambda *_a: GLib.idle_add(self.do, action.name))
+        return item
+
+    def button(self, action):
+        # No letters for Alt here: those belong to the menus.
+        b = Gtk.Button(label=keys.plain(action.words), tooltip_text=f"{keys.shown(action.keys[0])}. {action.about}")
+        b.get_accessible().set_name(keys.plain(action.words))
+        b.get_accessible().set_description(f"{keys.shown(action.keys[0])}. {action.about}")
+        b.connect("clicked", lambda *_a: self.do(action.name))
+        self.buttons[action.name] = b
+        return b
+
+    def show_buttons(self):
+        """All buttons, or only the most important ones."""
+        everything = self.settings.get("all_buttons")
+        for row in self.rows.values():
+            row.only([b for name, b in self.buttons.items() if b in row.all and (everything or name in keys.SIMPLE)])
+        self.rename("all_buttons", "Show fewer _buttons" if everything else "Show all _buttons")
+
+    def rename(self, name, text):
+        """New words for an action that is now the other way round."""
+        if self.buttons[name].get_label() != keys.plain(text):
+            self.buttons[name].set_label(keys.plain(text))
+            self.buttons[name].get_accessible().set_name(keys.plain(text))
+            self.entries[name].set_label(f"{text}  ({keys.shown(keys.BY_NAME[name].keys[0])})")
+
+    def popup(self, *_a):
+        menu = Gtk.Menu(attach_widget=self.order_list)
+        for action in keys.ACTIONS:
+            if action.row == "song" or action.name in ("paste", "add", "add_folder"):
+                menu.append(self.entry(action))
+        menu.show_all()
+        menu.popup_at_widget(self.order_list, Gdk.Gravity.CENTER, Gdk.Gravity.NORTH_WEST, None)
+        menu.select_first(False)
+        return True
+
+    def on_mouse(self, _widget, event):
+        if event.button == 3:
+            return self.popup()
+        return False
+
+    # ----- the keyboard -----
+
+    def part(self):
+        """Where the keyboard is, as keys.py names it."""
+        focus = self.get_focus()
+        return "order" if focus is self.order_list else "jingles" if focus is self.jingle_list else ""
+
+    def on_release(self, _window, event):
+        self.down.discard(event.hardware_keycode)
+        return False
+
+    def on_key(self, _window, event):
+        key = keys.key_of(event)
+        speech.log("KEY", key)
+        focus = self.get_focus()
+        held = event.hardware_keycode in self.down
+        self.down.add(event.hardware_keycode)
+        if isinstance(focus, Gtk.Button):
+            if key in ("Space", "Enter"):
+                return False            # It presses the button.
+            if key in ("Left", "Right"):
+                for row in self.rows.values():
+                    if row.step(focus, 1 if key == "Right" else -1):
+                        return True
+        for n, place in enumerate((self.order_list, self.jingle_list, self.message_list), 1):
+            if key == f"Alt+{n}":
+                place.grab_focus()
+                return True
+        if key == "Escape":
+            if self.air.get("listening"):
+                self.engine.ask("listen-stop")
+                return True
+            return False
+        number = keys.jingle_of(key)
+        if number:
+            if not held:
+                self.press(number)
+            return True
+        action = keys.find(key, self.part())
+        if action is None:
+            if self.part() == "order" and key.startswith("Shift+") and key[6:] in ("Up", "Down", "Home", "End", "Page_Up",
+                                                                                  "Page_Down"):
+                GLib.idle_add(self.tell_selected)       # when the list has done it
+            return False
+        if not (held and action.name in keys.ONCE):
+            self.do(action.name)
+        return True
+
+    def do(self, name):
+        if not self.ready and name not in ("help", "close"):
+            self.say("The sound part does not run yet.")
+            return False
+        getattr(self, "act_" + name)()
+        return False                    # for GLib.idle_add
+
+    # ----- what is said and written -----
+
+    def say(self, text):
+        speech.say(self, text)
+
+    def write(self, text, when=None):
+        self.message_number += 1
+        self.messages.append((self.message_number, f"{words.time_of_day(when)}: {text}"))
+        at_end = self.message_list.current() in (None, self.message_number - 1)
+        del self.messages[:-MESSAGES]
+        self.message_list.fill(self.messages)
+        if at_end and not self.message_list.has_focus():
+            self.message_list.go(self.message_number)
+
+    def both(self, text):
+        self.write(text)
+        self.say(text)
+
+    def answered(self, then=None, said=""):
+        """For the answer to a wish: what to do when it was done, and why not
+        when it was not."""
+        def answer(a):
+            if not a.get("ok"):
+                self.say(words.why(a.get("why")))
+                return
+            if then:
+                then(a)
+            if said:
+                self.say(said)
+        return answer
+
+    # ----- what the sound part tells -----
+
+    def hello(self, h):
+        if h.get("protocol") != PROTOCOL:
+            dialogs.tell(self, "Another version is running", "The show is run by another version of this program. When "
+                         "nothing is on the air, close this window, wait a minute, and open it again.",
+                         Gtk.MessageType.WARNING)
+            self.engine.close()
+            self.destroy()
+            return
+        self.ready = True
+        self.settings = h["settings"]
+        self.show_buttons()
+        self.show_stream(h["stream"])
+        self.show_order(h["order"])
+        self.jingles = {j["key"]: j for j in h["jingles"]}
+        self.show_air(h["air"])
+        self.show_jingles()
+        if not self.messages:
+            for n in h["notes"] or []:
+                written, _said = words.note(n, self.air["automatic"])
+                if written:
+                    self.write(written, words.when(n["time"]))
+        following = self.next_line()
+        if self.order_list.current() is None or not self.broken:
+            self.order_list.go(self.air.get("line") or (following["id"] if following else None))
+        if self.air.get("line") or self.stream["state"] != "off":
+            self.say(self.what_is_going_on())
+        elif not self.order:
+            self.say("The running order is empty. Control+N adds songs, and Control+V pastes them from the file "
+                     "manager. Control+H is the help.")
+        else:
+            self.say(f"{words.count(sum(1 for e in self.order[self.position:] if e['path']), 'song')} to come. Nothing is playing.")
+
+    def told(self, event, message):
+        what = message.get(event)
+        if event == "order":
+            self.show_order(what)
+        elif event == "air":
+            self.show_air(what)
+        elif event == "jingles":
+            self.jingles = {j["key"]: j for j in what}
+            self.show_jingles()
+        elif event == "settings":
+            self.settings = what
+            self.show_buttons()
+        elif event == "stream":
+            self.show_stream(what)
+        elif event == "note":       # It comes before the running order that it changed.
+            written, said = words.note(message, self.air["automatic"])
+            if written:
+                self.write(written, words.when(message["time"]))
+            # Over an open microphone only what is urgent.
+            if not said or (self.air["microphone"] and not message.get("urgent")):
+                return
+            if message["what"] == "started" and self.order_list.has_focus() and self.reads(message["track"]):
+                # The keyboard is on this very line, which is now called
+                # "Playing": the screen reader reads that by itself.
+                speech.log("READ", said)
+                return
+            self.say(said)
+
+    def reads(self, track):
+        """Whether the keyboard is on the line that has just started."""
+        e = self.line(self.order_list.current())
+        return bool(e) and e is self.next_line() and e["path"] == track["path"]
+
+    def lost(self, why):
+        self.ready = False
+        self.waiting = []
+        now = time.monotonic()
+        self.broken = [t for t in self.broken if now - t < 60] + [now]
+        if not why and len(self.broken) < 3:
+            self.both("The sound part stopped, and what was playing with it. It is started again." + (
+                "" if self.stream["state"] == "off" else " You are off the air. Control+B connects you again."))
+            self.air = {"automatic": self.air["automatic"], "microphone": False, "jingles": []}
+            self.engine.begin(self.hello)
+            return
+        if dialogs.ask(self, "The sound part does not run", f"{why or 'It stopped three times in a minute.'} What it "
+                       "wrote about it is in .local/state/sona-broadcast/engine.log in your home folder.",
+                       [(True, "_Try again"), (False, "_Close the window")], Gtk.MessageType.ERROR):
+            self.broken = []
+            self.engine.close()
+            self.engine.begin(self.hello)
+        else:
+            self.destroy()
+
+    def show_order(self, o):
+        self.order, self.position = o["lines"], o["position"]
+        following = self.next_line()
+        self.order_list.fill([(e["id"], words.line(e, e is following)) for e in self.order])
+        self.show_now()
+        waiting, self.waiting = self.waiting, []
+        for then in waiting:
+            then()
+
+    def show_air(self, a):
+        was, self.air = self.air, a
+        if was.get("jingles") != a["jingles"]:
+            self.show_jingles()
+        self.rename("talk", "Done tal_king" if a["microphone"] and not a.get("line") else "Tal_k")
+        self.show_now()
+
+    def show_jingles(self):
+        self.jingle_list.fill(sorted(dialogs.jingle_lines(self.jingles, self.air["jingles"]).items()))
+        if self.jingle_list.current() is None:
+            self.jingle_list.go(1)
+
+    def show_stream(self, s):
+        self.stream = s
+        self.rename("broadcast", "_Go on air" if s["state"] == "off" else "_Go off the air")
+        self.show_now()
+
+    def show_now(self):
+        self.now.set_text(self.what_is_going_on())
+
+    # ----- looking things up -----
+
+    def line(self, number):
+        return next((e for e in self.order if e["id"] == number), None)
+
+    def next_line(self):
+        return self.order[self.position] if self.position < len(self.order) else None
+
+    def chosen(self):
+        """The selected lines of the running order, from top to bottom."""
+        return [e for e in map(self.line, self.order_list.selected()) if e]
+
+    def one(self):
+        """The line the keyboard is on. Without one it is said."""
+        e = self.line(self.order_list.current())
+        if e is None:
+            self.say("The running order is empty.")
+        return e
+
+    def what_is_going_on(self):
+        song, following = self.line(self.air.get("line")), self.next_line()
+        out = [words.stream(self.stream)]
+        if song:
+            left = self.air.get("left")
+            out.append(f"Playing: {words.name(song)}" + (f", {words.left(left)} left." if left is not None else "."))
+        else:
+            out.append("Nothing is playing.")
+        out.append(f"Next: {words.name(following)}." if following else "Nothing follows.")
+        if not self.air["automatic"]:
+            out.append("Automatic is off.")
+        out.append("The microphone is OPEN." if self.air["microphone"] else "The microphone is closed.")
+        return " ".join(out)
+
+    # ----- the show -----
+
+    def act_broadcast(self):
+        if self.stream["state"] == "on" and dialogs.ask(
+                self, "Go off the air?", "Listeners will not hear you any more.",
+                [(False, "_Stay on the air"), (True, "_Go off the air")]) is not True:
+            return
+        if self.stream["state"] != "off":
+            self.engine.ask("broadcast", self.answered(lambda _a: self.both("You are off the air.")), on=False)
+        elif not self.settings["station"]["host"] or not self.stream.get("password"):
+            self.set_station("_Go on air", self.connect_station)      # the first time
+        else:
+            self.connect_station()
+
+    def connect_station(self):
+        self.engine.ask("broadcast", self.answered(said="Connecting. Wait until you hear that you are on the air."),
+                        on=True)
+
+    def set_station(self, button, then):
+        got = dialogs.station(self, self.settings["station"], bool(self.stream.get("password")), button)
+        if got:
+            more = {"password": got[1]} if got[1] else {}
+            self.engine.ask("station", self.answered(lambda _a: then()), settings=got[0], **more)
+
+    def act_station(self):
+        connected = self.stream["state"] != "off"
+        self.set_station("_Save", lambda: self.say(
+            "Saved. It connects again with the new settings." if connected else "Saved. Control+B goes on air."))
+
+    def act_next(self):
+        self.engine.ask("next", self.answered())
+
+    def act_stop(self):
+        self.engine.ask("stop", self.answered(said="Stopped."))
+
+    def act_stop_now(self):
+        self.engine.ask("stop", self.answered(said="Stopped."), now=True)
+
+    def act_automatic(self):
+        on = not self.air["automatic"]
+        self.air["automatic"] = on
+        self.engine.ask("automatic", self.answered(said="Automatic on." if on else "Automatic off. Space starts each song."),
+                        on=on)
+
+    def act_microphone(self):
+        # A tone says that it worked: words would go over the voice.
+        on = not self.air["microphone"]
+
+        def done(_a):
+            self.write("The microphone is open." if on else "The microphone is closed.")
+        self.engine.ask("microphone", self.answered(done), on=on)
+
+    def act_talk(self):
+        # Only tones, as for the microphone: words would go over the voice.
+        self.engine.ask("talk", self.answered(lambda a: self.write(
+            "Talk break. The microphone is open." if a["talking"] else "The talk break is over.")))
+
+    def act_time_left(self):
+        song = self.line(self.air.get("line"))
+        if not song:
+            self.say("Nothing is playing.")
+        elif self.air.get("left") is None:
+            self.say("This file does not say how long it is.")
+        else:
+            self.say(words.left(self.air["left"]))
+
+    def act_status(self):
+        self.say(self.what_is_going_on())
+
+    def act_show_end(self):
+        coming = [e for e in self.order[self.position:] if e["path"]]
+        breaks = len(self.order) - self.position - len(coming)
+        if not coming and not self.air.get("line"):
+            self.say("Nothing is playing, and nothing follows.")
+            return
+        total = (self.air.get("left") or 0) + sum(e.get("length", 0) for e in coming)
+        unknown = [e for e in coming if not e.get("length") or e.get("missing")]
+        text = f"{words.count(len(coming), 'song')} to come, {words.length(total)}, until {words.time_of_day(time.time() + total)}."
+        if breaks:
+            text += f" With {words.count(breaks, 'talk break')}, and what you say there comes on top."
+        if unknown:
+            text += f" Without {words.count(len(unknown), 'song')} that can't be read."
+        self.say(text)
+
+    # ----- one song -----
+
+    def act_play(self):
+        e = self.one()
+        if e is None:
+            return
+        if not self.air.get("line"):
+            self.engine.ask("play", self.answered(), line=e["id"])
+        elif e["id"] == self.air["line"]:
+            self.say("It is playing.")
+        elif e is self.next_line():
+            self.say("It is the next one. Space starts it now.")
+        else:
+            self.engine.ask("play-next", self.answered(said=f"Next: {words.name(e)}."), line=e["id"])
+
+    def act_play_now(self):
+        e = self.one()
+        if e:
+            self.engine.ask("play", self.answered(), line=e["id"])
+
+    def listen(self, start):
+        if self.air.get("listening"):
+            self.engine.ask("listen-stop", self.answered())
+            return
+        if self.part() == "jingles":
+            self.engine.ask("listen", self.answered(), key=self.jingle_list.current(), **{"from": start})
+            return
+        e = self.one()
+        if e:
+            self.engine.ask("listen", self.answered(), line=e["id"], **{"from": start})
+
+    def act_listen(self):
+        self.listen(0)
+
+    def act_listen_end(self):
+        self.listen(-15)
+
+    def act_back(self):
+        self.by(-5)
+
+    def act_forward(self):
+        self.by(5)
+
+    def by(self, seconds):
+        if self.air.get("listening"):
+            self.engine.ask("listen-by", self.answered(), by=seconds)
+
+    def move(self, by):
+        e = self.one()
+        if e is None:
+            return
+
+        def done(_a):
+            at = next((i for i, x in enumerate(self.order) if x["id"] == e["id"]), 0)
+            neighbor = at + 1 if by < 0 else at - 1
+            if 0 <= neighbor < len(self.order):
+                self.say(f"{'Before' if by < 0 else 'After'} {self.order[neighbor]['title']}.")
+        self.engine.ask("move", self.answered(lambda a: self.after_order(lambda: done(a))), line=e["id"], by=by)
+
+    def after_order(self, then):
+        """Does something when the new running order is shown. It comes right
+        after the answer to what changed it."""
+        self.waiting.append(then)
+
+    def act_up(self):
+        self.move(-1)
+
+    def act_down(self):
+        self.move(1)
+
+    def act_remove(self):
+        some = self.chosen()
+        if not some:
+            self.one()
+            return
+        self.engine.ask("remove", self.answered(said=f"Removed: {words.songs(some)}."), lines=[e["id"] for e in some])
+
+    def act_select_all(self):
+        if self.one():
+            self.order_list.get_selection().select_all()
+            self.say(f"{words.count(len(self.order), 'song')} selected.")
+
+    def tell_selected(self):
+        self.say(f"{len(self.order_list.selected())} selected")
+        return False
+
+    def act_copy(self):
+        if self.part() == "jingles":
+            j = self.jingles.get(self.jingle_list.current())
+            some = [j] if j else []
+            if not j:
+                self.say(words.WHY["empty"])
+                return
+        else:
+            some = self.chosen()
+            if not some:
+                self.one()
+                return
+        there = [e for e in some if not e.get("missing")]
+        if not there:
+            self.say(words.why("missing"))
+        elif self.board.put([e["path"] for e in there], session=self.session):
+            self.say(f"Copied: {words.songs(there)}." + (
+                f" {words.count(len(some) - len(there), 'missing song')} left out." if len(there) < len(some) else ""))
+        else:
+            self.say("Copying did not work.")
+
+    def act_pick_up(self):
+        some = self.chosen()
+        if not some:
+            self.one()
+        elif any(e["id"] == self.air.get("line") for e in some):
+            self.say("It is playing, and stays where it is.")
+        elif self.board.put([e["path"] for e in some], [e["id"] for e in some], True, self.session):
+            self.say(f"Cut: {words.songs(some)}.")
+        else:
+            self.say("Cutting did not work.")
+
+    def act_paste(self):
+        ours, paths = self.board.take()
+        if self.part() == "jingles":
+            if not paths:
+                self.say("There is no sound to paste.")
+            elif len(paths) > 1:
+                self.say(f"That is {len(paths)} files. A key takes one.")
+            else:
+                self.put_on(self.jingle_list.current(), paths[0])
+            return
+        here = self.line(self.order_list.current())
+        if ours and ours["cut"]:
+            if ours["session"] != self.session:
+                self.say("What was cut is from before. Cut it again.")
+                return
+            some = [e for e in map(self.line, ours["lines"]) if e]
+
+            def done(_a):
+                self.board.clear()
+                self.after_order(lambda: self.order_list.go(some[0]["id"], [e["id"] for e in some]))
+                self.say(f"Moved: {words.songs(some)}.")
+            self.engine.ask("place", self.answered(done), lines=ours["lines"], after=here["id"] if here else 0)
+        elif paths:
+            self.bring(paths, here)
+        else:
+            self.say("There are no songs or folders to paste. Copy some in the file manager with Control+C.")
+
+    # ----- the running order -----
+
+    def bring(self, paths, here):
+        """Adds files, folders and playlists after a line."""
+        waiting = [True]
+
+        def answer(a):
+            waiting[0] = False
+            if a.get("ok"):
+                self.after_order(lambda: done(a))
+            else:
+                self.both(words.added(a))
+
+        def done(a):
+            song = self.line(a.get("first"))
+            if song:
+                self.order_list.go(song["id"])
+            self.both(words.added(a, here, song))
+
+        def still():
+            if waiting[0]:
+                self.say("Reading the files.")
+            return False
+        GLib.timeout_add(SLOW, still)
+        self.engine.ask("add", answer, paths=paths, after=here["id"] if here else 0)
+
+    def pick(self, title, **more):
+        got = dialogs.files(self, title, self.folder, **more)
+        if got:
+            self.folder = os.path.dirname(got[0])
+        return got
+
+    def act_add(self):
+        here = self.line(self.order_list.current())
+        got = self.pick("Add songs")
+        if got:
+            self.bring(got, here)
+
+    def act_talk_break(self):
+        here = self.line(self.order_list.current())
+
+        def done(a):
+            new = next((i for i, e in enumerate(self.order) if e["id"] == a["first"]), 0)
+            self.order_list.go(a["first"])
+            before = self.order[new - 1] if new else None
+            self.both("Talk break added" + (f" after {before['title']}." if before else "."))
+        # A line without a file: that is a talk break.
+        self.engine.ask("add", self.answered(lambda a: self.after_order(lambda: done(a))), paths=[""],
+                        after=here["id"] if here else 0)
+
+    def act_add_folder(self):
+        here = self.line(self.order_list.current())
+        got = self.pick("Add all songs of a folder", folder=True)
+        if got:
+            self.bring(got, here)
+
+    def act_open(self):
+        got = self.pick("Open a running order", kinds=dialogs.PLAYLISTS, several=False, button="_Open")
+        if not got:
+            return
+        replace = True
+        if self.order:
+            replace = dialogs.ask(self, "What should happen to the songs that are here?",
+                                  "The song that is playing stays in any case.",
+                                  [(True, "_Replace them"), (False, "_Keep them, and add the others")])
+            if replace is None:
+                return
+        here = self.line(self.order_list.current())
+
+        def done(a):
+            song = self.line(a.get("first"))
+            if song:
+                self.order_list.go(song["id"])
+            self.both(words.added(a, None if replace else here, song))
+        self.engine.ask("open", lambda a: self.after_order(lambda: done(a)) if a.get("ok") else self.both(words.added(a)), path=got[0], replace=replace,
+                        after=here["id"] if here else 0)
+
+    def act_save(self):
+        if not self.order:
+            self.say("The running order is empty.")
+            return
+        path = dialogs.save_as(self, self.folder)
+        if path:
+            self.folder = os.path.dirname(path)
+            self.engine.ask("save", self.answered(said=f"Saved as {os.path.basename(path)}."), path=path)
+
+    def act_clear(self):
+        if not self.order:
+            self.say("The running order is empty.")
+            return
+        self.engine.ask("clear", self.answered(said="Emptied. Control+Z brings it back."))
+
+    def act_undo(self):
+        self.engine.ask("undo", self.answered(lambda a: self.say(words.UNDONE.get(a["what"], "Undone."))))
+
+    def act_find(self):
+        if self.one() is None:
+            return
+        got = dialogs.find(self, self.sought)
+        if not got:
+            return
+        self.sought = got
+        wanted = got.casefold().split()
+        now = self.order_list.current()
+        at = next((i for i, e in enumerate(self.order) if e["id"] == now), -1)
+        for e in self.order[at + 1:] + self.order[:at + 1]:
+            text = f"{e['title']} {e.get('artist', '')}".casefold()
+            if all(w in text for w in wanted):
+                self.order_list.grab_focus()
+                self.order_list.go(e["id"])
+                return
+        self.say(f"No song with {got}.")
+
+    def act_on_air(self):
+        e = self.line(self.air.get("line")) or self.next_line()
+        if e is None:
+            self.say("Nothing is playing, and nothing follows.")
+            return
+        self.order_list.grab_focus()
+        self.order_list.go(e["id"])
+
+    # ----- the jingles -----
+
+    def press(self, number):
+        # What it is called is not said over it: the person hears it.
+        if self.ready:
+            self.engine.ask("jingle", self.answered(), key=number)
+        else:
+            self.say("The sound part does not run yet.")
+
+    def act_jingle(self):
+        self.press(self.jingle_list.current())
+
+    def put_on(self, number, path):
+        self.engine.ask("set-jingle", self.answered(
+            said=f"{words.key_name(number)}: {os.path.splitext(os.path.basename(path))[0]}."), key=number, path=path)
+
+    def act_choose_jingle(self):
+        number = self.jingle_list.current()
+        got = self.pick(f"A sound for {words.key_name(number)}", kinds=dialogs.SOUNDS, several=False, button="_Choose")
+        if got:
+            self.put_on(number, got[0])
+
+    def act_clear_jingle(self):
+        number = self.jingle_list.current()
+        if number not in self.jingles:
+            self.say(f"{words.key_name(number)} is empty.")
+            return
+        self.engine.ask("set-jingle", self.answered(said=f"{words.key_name(number)} is empty now."), key=number, path="")
+
+    def act_to_key(self):
+        e = self.one()
+        if e is None:
+            return
+        if not e["path"]:
+            self.say(words.why("talk-break"))
+            return
+        number = dialogs.key(self, e["title"], dialogs.jingle_lines(self.jingles, ()))
+        if number:
+            self.put_on(number, e["path"])
+
+    # ----- the rest -----
+
+    def act_settings(self):
+        def show(a):
+            got = dialogs.settings(self, self.settings, a)
+            if got is not None:
+                self.engine.ask("set", self.answered(said="Saved."), settings=got)
+        self.engine.ask("devices", self.answered(show))
+
+    def act_all_buttons(self):
+        on = not self.settings.get("all_buttons")
+        self.engine.ask("set", self.answered(said="All buttons are shown." if on else
+                                             "Only the most important buttons are shown. The menus have everything."),
+                        settings={"all_buttons": on})
+
+    def act_help(self):
+        dialogs.show_help(self)
+
+    def act_close(self):
+        if self.ready and (self.air.get("line") or self.air["microphone"] or self.air["jingles"]
+                           or self.stream["state"] != "off"):
+            what = dialogs.ask(self, "The show is still running", "It can go on without this window. Open Sona Broadcast "
+                               "Center again to come back to it. The microphone is closed in any case.",
+                               [("on", "_Let the show go on"), ("stop", "_Stop the show" + (
+                                   "" if self.stream["state"] == "off" else " and go off the air"))])
+            if what is None:
+                return
+            if self.air["microphone"]:
+                self.engine.ask("microphone", on=False)
+            if what == "stop":
+                self.engine.ask("stop")
+                self.engine.ask("broadcast", on=False)
+        if self.ready:
+            self.engine.ask("bye")
+        self.engine.lost = lambda _why: None
+        self.engine.close()
+        self.destroy()

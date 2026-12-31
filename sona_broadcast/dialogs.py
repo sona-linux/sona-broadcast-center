@@ -1,0 +1,279 @@
+"""The windows that open over the show: questions, files, the settings, the help.
+
+Copyright (C) 2026 Chase and the Sona team. GPL-3.0-or-later.
+"""
+
+import os
+import urllib.parse
+
+import gi
+
+gi.require_version("Atk", "1.0")
+gi.require_version("Gtk", "3.0")
+from gi.repository import Atk, GLib, Gtk  # noqa: E402
+
+from . import keys, words  # noqa: E402
+
+SOUNDS = ("mp3", "mp2", "flac", "ogg", "oga", "opus", "wav", "m4a", "m4b", "aac", "wma", "ape", "wv", "aiff", "aif")
+PLAYLISTS = ("m3u8", "m3u")
+
+
+def ask(window, title, text, answers, kind=Gtk.MessageType.QUESTION):
+    """A question with some answers, [(answer, words)]. The first one is what
+    Enter does. Escape gives None."""
+    box = Gtk.MessageDialog(transient_for=window, modal=True, message_type=kind, text=title, secondary_text=text)
+    box.set_title(title)
+    for n, (_answer, label) in enumerate(answers):
+        box.add_button(label, n)
+    box.set_default_response(0)
+    got = box.run()
+    box.destroy()
+    return answers[got][0] if 0 <= got < len(answers) else None
+
+
+def tell(window, title, text, kind=Gtk.MessageType.INFO):
+    ask(window, title, text, [(None, "_Close")], kind)
+
+
+def _music():
+    return GLib.get_user_special_dir(GLib.UserDirectory.DIRECTORY_MUSIC) or os.path.expanduser("~")
+
+
+def files(window, title, last, kinds=SOUNDS + PLAYLISTS, folder=False, several=True, button="_Add"):
+    """Lets the person choose files, or folders. last is where they were before."""
+    box = Gtk.FileChooserDialog(
+        title=title, transient_for=window, modal=True, select_multiple=several,
+        action=Gtk.FileChooserAction.SELECT_FOLDER if folder else Gtk.FileChooserAction.OPEN)
+    box.add_buttons("_Cancel", Gtk.ResponseType.CANCEL, button, Gtk.ResponseType.OK)
+    box.set_default_response(Gtk.ResponseType.OK)
+    box.set_current_folder(last if last and os.path.isdir(last) else _music())
+    if not folder:
+        for name, wanted in (("Sounds and playlists" if len(kinds) > len(SOUNDS) else "Files that fit", kinds),
+                             ("All files", None)):
+            some = Gtk.FileFilter()
+            some.set_name(name)
+            for k in wanted or ("*",):
+                # Endings are written in both ways.
+                some.add_pattern("*" if k == "*" else "*." + "".join(f"[{c.lower()}{c.upper()}]" for c in k))
+            box.add_filter(some)
+    got = box.get_filenames() if box.run() == Gtk.ResponseType.OK else []
+    box.destroy()
+    return got
+
+
+def save_as(window, last):
+    box = Gtk.FileChooserDialog(title="Save the running order", transient_for=window, modal=True,
+                                action=Gtk.FileChooserAction.SAVE, do_overwrite_confirmation=True)
+    box.add_buttons("_Cancel", Gtk.ResponseType.CANCEL, "_Save", Gtk.ResponseType.OK)
+    box.set_default_response(Gtk.ResponseType.OK)
+    box.set_current_folder(last if last and os.path.isdir(last) else _music())
+    box.set_current_name(GLib.DateTime.new_now_local().format("Show %Y-%m-%d.m3u8"))
+    got = box.get_filename() if box.run() == Gtk.ResponseType.OK else None
+    box.destroy()
+    if got and not got.lower().endswith(tuple("." + p for p in PLAYLISTS)):
+        got += ".m3u8"
+    return got
+
+
+def _form(window, title, button):
+    box = Gtk.Dialog(title=title, transient_for=window, modal=True)
+    box.add_buttons("_Cancel", Gtk.ResponseType.CANCEL, button, Gtk.ResponseType.OK)
+    box.set_default_response(Gtk.ResponseType.OK)
+    grid = Gtk.Grid(row_spacing=8, column_spacing=12, margin=12)
+    box.get_content_area().pack_start(grid, True, True, 0)
+    return box, grid
+
+
+def _row(grid, n, label, widget):
+    text = Gtk.Label(label=label, use_underline=True, xalign=0, mnemonic_widget=widget)
+    # The label is the name of its field. Said for itself, all labels would be
+    # read one after the other as the dialog opens.
+    text.get_accessible().set_role(Atk.Role.REDUNDANT_OBJECT)
+    grid.attach(text, 0, n, 1, 1)
+    widget.set_hexpand(True)
+    grid.attach(widget, 1, n, 1, 1)
+
+
+def find(window, before):
+    """The words to look for, or None."""
+    box, grid = _form(window, "Find a song", "_Find")
+    entry = Gtk.Entry(text=before, activates_default=True)
+    _row(grid, 0, "_Words in the title or the artist", entry)
+    box.show_all()
+    got = entry.get_text().strip() if box.run() == Gtk.ResponseType.OK else None
+    box.destroy()
+    return got
+
+
+def key(window, song, lines):
+    """The jingle key to put a sound on, 1 to 24, or None. lines says what is on
+    each of them."""
+    box, grid = _form(window, f"Put {song} on a jingle key", "_Put it there")
+    choice = Gtk.ComboBoxText()
+    for n in range(1, 25):
+        choice.append(str(n), lines[n])
+    choice.set_active(next((n - 1 for n in range(1, 25) if lines[n].endswith(": empty")), 0))
+    _row(grid, 0, "_Key", choice)
+    box.show_all()
+    got = int(choice.get_active_id()) if box.run() == Gtk.ResponseType.OK else None
+    box.destroy()
+    return got
+
+
+NUMBERS = [     # the setting, its words, the highest value, the step
+    ("overlap", "Seconds the next song starts before the last one is _over", 15, 0.5),
+    ("fade", "Seconds a song takes to _fade out when it is stopped", 15, 0.5),
+    ("under_voice", "How loud the music stays while you _talk, in percent", 100, 5),
+    ("end_warning", "_Beep this many seconds before a song ends, 0 for never", 120, 5),
+    ("mic_reminder", "Remind me of an open _microphone after this many seconds, 0 for never", 3600, 30),
+]
+
+
+def settings(window, now, devices):
+    """Changes the settings. Gives back the new ones, or None."""
+    box, grid = _form(window, "Settings", "_Save")
+    outputs, microphones = devices["outputs"], devices["microphones"]
+    choices = {}
+    row = 0
+    for name, label, some, empty in (
+            ("hear_on", "You _hear the show on", outputs, "The computer's usual output"),
+            ("listen_on", "You _listen ahead on", outputs, "The computer's usual output"),
+            ("microphone", "Your mi_crophone", microphones, "The computer's usual microphone"),
+            ("also_to", "The finished show _also goes to", outputs, "Nowhere else")):
+        choice = Gtk.ComboBoxText()
+        choice.append("", empty)
+        for d in some:
+            choice.append(d["name"], d["label"])
+        if now[name] and now[name] not in [d["name"] for d in some]:
+            choice.append(now[name], f"{now[name]}, not connected now")
+        choice.set_active_id(now[name])
+        choices[name] = choice
+        _row(grid, row, label, choice)
+        row += 1
+    numbers = {}
+    for name, label, most, step in NUMBERS:
+        number = Gtk.SpinButton.new_with_range(0, most, step)
+        number.set_digits(1 if step < 1 else 0)
+        number.set_value(now[name])
+        number.set_activates_default(True)
+        numbers[name] = number
+        _row(grid, row, label, number)
+        row += 1
+    own = Gtk.CheckButton(label="Hear my _own voice in the headphones", use_underline=True, active=now["hear_mic"])
+    grid.attach(own, 0, row, 2, 1)
+    box.show_all()
+    choices["hear_on"].grab_focus()
+    got = None
+    if box.run() == Gtk.ResponseType.OK:
+        got = {name: c.get_active_id() or "" for name, c in choices.items()}
+        for name, number in numbers.items():
+            number.update()     # what was typed and not yet taken
+            got[name] = number.get_value()
+        got["hear_mic"] = own.get_active()
+    box.destroy()
+    return got
+
+
+FORMATS = [("mp3", "MP3, plays everywhere"), ("aac", "AAC"), ("opus", "Opus, sends no song titles")]
+BITRATES = (64, 96, 128, 160, 192, 256, 320)
+
+
+def address(typed, port, mount, https):
+    """What was typed as the server, taken apart when it is a whole address:
+    (server, port, mount point, encrypted)."""
+    typed = typed.strip()
+    if "://" not in typed:
+        name, colon, number = typed.rpartition(":")
+        slash, _, rest = number.partition("/")
+        if colon and ":" not in name and slash.isdigit() and 0 < int(slash) < 65536:
+            return name, int(slash), "/" + rest if rest else mount, https
+        return typed.rstrip("/"), port, mount, https
+    u = urllib.parse.urlsplit(typed)
+    https = u.scheme == "https"
+    try:
+        port = u.port or (443 if https else port)
+    except ValueError:
+        pass
+    return u.hostname or "", port, urllib.parse.unquote(u.path) or mount, https
+
+
+def station(window, now, has_password, button="_Save"):
+    """The station the show is sent to. Gives (settings, password or None when it
+    stays), or None."""
+    box, grid = _form(window, "Your station", button)
+    fields = {}
+    for n, (name, label) in enumerate((
+            ("host", "The _address of the station's server"), ("port", "P_ort"),
+            ("mount", "Mount _point, for AzuraCast usually only a slash"), ("user", "_User name, usually source"),
+            ("password", "Pass_word, leave it empty to keep the old one" if has_password else "Pass_word"),
+            ("name", "The _name that listeners see"))):
+        if name == "port":
+            field = Gtk.SpinButton.new_with_range(1, 65535, 1)
+            field.set_value(now["port"])
+            field.set_activates_default(True)
+        else:
+            field = Gtk.Entry(text="" if name == "password" else now[name], activates_default=True)
+        fields[name] = field
+        _row(grid, n, label, field)
+    fields["password"].set_visibility(False)
+    fields["password"].set_input_purpose(Gtk.InputPurpose.PASSWORD)
+    kind = Gtk.ComboBoxText()
+    for key_, label in FORMATS:
+        kind.append(key_, label)
+    kind.set_active_id(now["format"])
+    _row(grid, 6, "_Format", kind)
+    rate = Gtk.ComboBoxText()
+    for r in sorted({*BITRATES, now["bitrate"]}):
+        rate.append(str(r), f"{r} kilobits a second")
+    rate.set_active_id(str(now["bitrate"]))
+    _row(grid, 7, "_Quality", rate)
+    secure = Gtk.CheckButton(label="_Encrypted connection (https)", use_underline=True, active=now["https"])
+    grid.attach(secure, 0, 8, 2, 1)
+    box.show_all()
+    fields["host"].grab_focus()
+    got = None
+    while box.run() == Gtk.ResponseType.OK:
+        fields["port"].update()
+        host, port, mount, https = address(fields["host"].get_text(), int(fields["port"].get_value()),
+                                           fields["mount"].get_text().strip(), secure.get_active())
+        password = fields["password"].get_text()
+        wrong = None
+        if not host or any(c.isspace() or c == "/" for c in host):
+            wrong = "host", "The address is missing, or it is not an address."
+        elif any(c.isspace() for c in mount):
+            wrong = "mount", "There is a space in the mount point."
+        elif not password and not has_password:
+            wrong = "password", "The password is missing."
+        if wrong:
+            tell(box, wrong[1], "Your station can tell you what belongs there.", Gtk.MessageType.WARNING)
+            fields[wrong[0]].grab_focus()
+            continue
+        got = ({"host": host, "port": port, "mount": mount, "https": https, "user": fields["user"].get_text(),
+                "name": fields["name"].get_text(), "format": kind.get_active_id(),
+                "bitrate": int(rate.get_active_id())}, password or None)
+        break
+    box.destroy()
+    return got
+
+
+def show_help(window):
+    """The help, as a text to read with the arrow keys."""
+    box = Gtk.Dialog(title="Help for Sona Broadcast Center", transient_for=window, modal=True,
+                     default_width=760, default_height=560)
+    box.add_button("_Close", Gtk.ResponseType.CLOSE)
+    text = Gtk.TextView(editable=False, wrap_mode=Gtk.WrapMode.WORD, left_margin=8, right_margin=8,
+                        accepts_tab=False)
+    text.get_accessible().set_name("Help")
+    text.get_buffer().set_text(keys.help_text())
+    text.get_buffer().place_cursor(text.get_buffer().get_start_iter())
+    scroll = Gtk.ScrolledWindow(vexpand=True)
+    scroll.add(text)
+    box.get_content_area().pack_start(scroll, True, True, 0)
+    box.show_all()
+    text.grab_focus()
+    box.run()
+    box.destroy()
+
+
+def jingle_lines(jingles, playing):
+    return {n: words.jingle(n, jingles.get(n), n in playing) for n in range(1, 25)}

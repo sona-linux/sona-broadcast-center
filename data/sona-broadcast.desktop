@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=Sona Broadcast Center
+GenericName=Radio Show
+Comment=Run a radio show: songs, jingles and your microphone
+Exec=sona-broadcast
+Icon=sona-broadcast
+Terminal=false
+Categories=AudioVideo;Audio;
+Keywords=radio;broadcast;show;jingle;playlist;DJ;automation;
+StartupNotify=true
+StartupWMClass=sona-broadcast

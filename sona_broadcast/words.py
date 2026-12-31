@@ -1,0 +1,237 @@
+"""The words for everything the sound part tells, and for times and lengths.
+
+Copyright (C) 2026 Chase and the Sona team. GPL-3.0-or-later.
+"""
+
+import datetime
+import os
+import time
+
+
+def clock(seconds):
+    """A length as players show it: 0:08, 3:51, 1:02:03."""
+    s = max(int(seconds + 0.5), 0)
+    if s >= 3600:
+        return f"{s // 3600}:{s // 60 % 60:02}:{s % 60:02}"
+    return f"{s // 60}:{s % 60:02}"
+
+
+def count(n, thing):
+    return f"{n} {thing}" + ("" if n == 1 else "s")
+
+
+def left(seconds):
+    """The time that is left, short enough to be heard in a show."""
+    s = max(int(seconds + 0.5), 0)
+    return count(s, "second") if s < 60 else clock(s)
+
+
+def length(seconds):
+    """A longer time in words: 45 minutes, 1 hour 5 minutes."""
+    s = max(int(seconds + 0.5), 0)
+    if s < 60:
+        return count(s, "second")
+    if s < 600 and s % 60:
+        return f"{count(s // 60, 'minute')} {count(s % 60, 'second')}"
+    minutes = (s + 30) // 60
+    if minutes < 60:
+        return count(minutes, "minute")
+    return count(minutes // 60, "hour") + (f" {count(minutes % 60, 'minute')}" if minutes % 60 else "")
+
+
+def time_of_day(when=None):
+    """9:52 PM, or 21:52 where people write it like that."""
+    t = time.localtime(when)
+    return time.strftime("%-I:%M %p" if time.strftime("%p", t) else "%H:%M", t)
+
+
+def when(stamp):
+    """The moment in what the sound part writes: 2026-12-26T20:05:09.123456789-06:00."""
+    head, _dot, tail = stamp.partition(".")
+    zone = tail.lstrip("0123456789") if tail else ""
+    return datetime.datetime.fromisoformat((head + zone).replace("Z", "+00:00")).timestamp()
+
+
+def key_name(key):
+    """The key of a jingle, 1 to 24."""
+    return f"F{key}" if key <= 12 else f"Control+F{key - 12}"
+
+
+def name(track):
+    """A song as people talk about it."""
+    if not track:
+        return "nothing"
+    return f"{track['title']} by {track['artist']}" if track.get("artist") else track["title"]
+
+
+def facts(track):
+    """A song in a list: title, artist, length."""
+    some = [track["title"], track.get("artist"), clock(track["length"]) if track.get("length") else ""]
+    return ", ".join(s for s in some if s)
+
+
+def line(entry, following):
+    """A line of the running order. What has to be known first comes first."""
+    words = facts(entry)
+    if not entry["path"]:
+        return "Next: " + words if following else words + ", done" if entry.get("state") == "played" else words
+    if entry.get("state") == "air":
+        return "Playing: " + words
+    if entry.get("missing"):
+        return ("Next, but missing: " if following else "Missing: ") + words
+    if following:
+        return "Next: " + words
+    if entry.get("state") == "played":
+        return "Played: " + words + (f", at {time_of_day(when(entry['at']))}" if entry.get("at") else "")
+    return words
+
+
+def songs(tracks):
+    """One song by its name, several by their number."""
+    return name(tracks[0]) if len(tracks) == 1 else count(len(tracks), "song")
+
+
+def files(names):
+    """Some names of files, and how many more there are."""
+    return ", ".join(names[:3]) + (f", and {len(names) - 3} more" if len(names) > 3 else "")
+
+
+def added(answer, after=None, song=None):
+    """What came into the running order, and what did not."""
+    if answer.get("ok"):
+        n = answer["added"]
+        words = f"Added: {name(song)}" if n == 1 and song else f"Added {count(n, 'song')}, {length(answer['seconds'])}"
+        words += ". It is next." if answer.get("next") and n == 1 else ". They are next." if answer.get("next") else (
+            f", after {after['title']}." if after else ".")
+    else:
+        words = why(answer.get("why"))
+    bad = answer.get("bad")
+    if bad:
+        words += f" Not usable: {files(bad)}."
+    return words
+
+
+def jingle(key, entry, playing=False):
+    """A line of the jingles."""
+    if entry is None:
+        return f"{key_name(key)}: empty"
+    return f"{key_name(key)}: " + ("missing: " if entry.get("missing") else "") + facts(entry) + (
+        ", playing" if playing else "")
+
+
+OUTPUTS = {"monitor": "what you hear the show on", "cue": "what you listen ahead on",
+           "program": "what the show is also sent to"}
+
+WHY = {
+    "end": "Nothing follows in the running order.",
+    "left-out": "Nothing that follows can be played.",
+    "quiet": "Nothing is playing.",
+    "gone": "That line is not there any more.",
+    "on-air": "It is playing. Control+Backspace stops it.",
+    "edge": "It can't go further.",
+    "nothing-found": "There was no song in it.",
+    "nothing": "There is nothing to undo.",
+    "empty": "Nothing is on that key. Control+Enter puts a sound on it.",
+    "too-many": "That is too much. A running order can have 2000 songs.",
+    "missing": "The file is not there.",
+    "permission": "You may not open that file.",
+    "no-sound": "There is no sound in that file.",
+    "no-microphone": "There is no microphone.",
+    "no-station": "Your station is not set up yet.",
+    "no-password": "The password of your station is missing.",
+    "login": "The station refused the user name or the password.",
+    "mount-busy": "Somebody else, or your last connection, is still on the air there.",
+    "no-mount": "The station does not know that mount point.",
+    "not-icecast": "What answers there is no Icecast station.",
+    "no-answer": "The station does not answer at that address and port.",
+    "no-server-name": "The station's address was not found. Is the internet there?",
+    "no-network": "There is no connection to the internet.",
+    "too-slow": "The station did not answer in time.",
+    "encryption": "The encrypted connection did not work.",
+    "closed": "The connection was cut.",
+    "encoder": "The sound could not be made ready for the station.",
+    "talk-break": "That is a talk break. There is nothing to hear in it.",
+    "own-sound": "The computer uses its own sound as its microphone. Choose your microphone in the settings, "
+                 "Control+Comma.",
+}
+
+UNDONE = {"add": "Adding is undone.", "open": "Opening is undone.", "remove": "Removing is undone.",
+          "clear": "The running order is back.", "move": "Moving is undone."}
+
+
+def why(reason):
+    """Why something was refused, as a sentence."""
+    known = WHY.get(reason)
+    if known:
+        return known
+    return (reason or "It did not work")[:1].upper() + (reason or "It did not work")[1:].rstrip(".") + "."
+
+
+def stream(s):
+    """Whether listeners hear the show, as a sentence."""
+    if s["state"] == "on":
+        return f"You are on the air at {s['station']}."
+    if s["state"] == "connecting":
+        return "Connecting. You are not on the air yet."
+    if s["state"] == "retrying":
+        return f"You are OFF the air, and it is tried again. {why(s.get('why'))}"
+    return "You are not on the air."
+
+
+def note(n, automatic=True):
+    """What happened, as (the words for the messages, the words to say). What
+    is said is shorter, and "" when it is only written down."""
+    what, track, following = n["what"], n.get("track"), n.get("next")
+    song = name(track)
+    if what == "started":
+        return f"Playing: {facts(track)}.", facts(track)
+    if what == "finished":
+        if following:
+            return (f"{song} is over. Automatic is off: Space plays {name(following)}.",) * 2 if not automatic else (
+                f"{song} is over.", "")
+        return (f"{song} is over, and nothing follows.",) * 2
+    if what == "talk-break":
+        return ("Talk break. " + (f"Then {name(following)}." if following else "Nothing follows."),) * 2
+    if what == "left-out":
+        return (f"{song} was left out. {why(n.get('why'))}",) * 2
+    if what == "next-missing":
+        return (f"The next song is missing: {song}. {WHY['missing']}",) * 2
+    if what == "ends-soon":
+        then = f", then {following['title']}" if automatic and following else ", and nothing follows" \
+            if not following else ""
+        words = f"{left(n.get('seconds', 0))} left{then}."
+        return words, words
+    if what == "quiet":
+        return ("Nothing is playing" + (f". Space plays {name(following)}." if following else "."),) * 2
+    if what.startswith("stream-"):
+        because, at = why(n.get("why")), n.get("station", "your station")
+        return ({"stream-on": f"You are on the air at {at}.",
+                 "stream-back": f"You are back on the air at {at}.",
+                 "stream-failed": f"Not on the air yet. {because} It is tried again.",
+                 "stream-lost": f"You are off the air. {because} It is tried again. Your show goes on here.",
+                 "stream-still": f"Still off the air. {because} It is tried again.",
+                 "stream-refused": f"Not on the air. {because} Control+Shift+B opens the settings of your station.",
+                 "stream-losing": "The internet is too slow. Listeners are missing some of the sound."}[what],) * 2
+    if what == "listen-over":
+        return "", ""
+    if what == "mic-again":
+        return ("The microphone was gone for a moment. It is open again.",) * 2
+    if what == "mic-lost":
+        return ("No sound comes from the microphone any more. It is closed now.",) * 2
+    if what == "mic-alone":
+        return ("The microphone was closed, because this window was gone.",) * 2
+    if what == "mic-silent":
+        return ("The microphone is open, but only silence comes from it. Is it switched off?",) * 2
+    if what == "mic-long":
+        return (f"The microphone has been open for {length(n.get('seconds', 0))}.",) * 2
+    if what in ("output-lost", "output-back"):
+        place = OUTPUTS.get(n.get("output"), "a sound device")
+        if what == "output-back":
+            return (f"{place[:1].upper()}{place[1:]} is back.",) * 2
+        return (f"{place[:1].upper()}{place[1:]} is gone. The show goes on, and it is tried again.",) * 2
+    if what == "not-saved":
+        return (f"The running order or the settings could not be saved. {why(n.get('why'))}",) * 2
+    if what == "unreadable-settings":
+        where = n.get("why", "")
+        return (f"The settings or the running order could not be read. The old file is now {os.path.basename(where)}.",) * 2
+    return what, what

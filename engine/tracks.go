@@ -1,0 +1,231 @@
+package main
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/url"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"sort"
+	"strconv"
+	"strings"
+	"sync"
+)
+
+// Track is a sound file and what it says about itself. One without a path is a
+// talk break: the show stops there, until the person starts the next song.
+type Track struct {
+	Path   string  `json:"path"`
+	Title  string  `json:"title"`
+	Artist string  `json:"artist,omitempty"`
+	Length float64 `json:"length,omitempty"` // seconds; 0 when it is not known
+}
+
+func (t *Track) isBreak() bool { return t.Path == "" }
+
+// breakMark stands for a talk break in a playlist. Other programs take it for a
+// remark.
+const breakMark = "#SONA-TALK-BREAK"
+
+var soundFiles = map[string]bool{".mp3": true, ".mp2": true, ".flac": true, ".ogg": true, ".oga": true,
+	".opus": true, ".wav": true, ".m4a": true, ".m4b": true, ".aac": true, ".wma": true, ".ape": true,
+	".wv": true, ".aiff": true, ".aif": true}
+
+func isPlaylist(path string) bool {
+	ext := strings.ToLower(filepath.Ext(path))
+	return ext == ".m3u" || ext == ".m3u8"
+}
+
+func fileTitle(path string) string {
+	return strings.TrimSuffix(filepath.Base(path), filepath.Ext(path))
+}
+
+var errNoSound = errors.New("there is no sound in it")
+
+// Probe reads a file's length, title and artist with ffprobe.
+func Probe(path string) (*Track, error) {
+	if path == "" {
+		return &Track{Title: "Talk break"}, nil
+	}
+	if _, err := os.Stat(path); err != nil {
+		return nil, err
+	}
+	out, err := exec.Command("ffprobe", "-v", "error", "-select_streams", "a:0",
+		"-show_entries", "format=duration:format_tags:stream=duration:stream_tags",
+		"-of", "json", "file:"+path).Output()
+	if err != nil {
+		return nil, errNoSound
+	}
+	type part struct {
+		Duration string
+		Tags     map[string]string
+	}
+	var r struct {
+		Format  part
+		Streams []part
+	}
+	if err := json.Unmarshal(out, &r); err != nil {
+		return nil, err
+	}
+	if len(r.Streams) == 0 {
+		return nil, errNoSound
+	}
+	t := &Track{Path: path}
+	for _, p := range []part{r.Streams[0], r.Format} {
+		if d, _ := strconv.ParseFloat(p.Duration, 64); d > 0 {
+			t.Length = d
+		}
+		for k, v := range p.Tags {
+			switch v = strings.TrimSpace(v); strings.ToLower(k) {
+			case "title":
+				t.Title = v
+			case "artist":
+				t.Artist = v
+			}
+		}
+	}
+	if t.Title == "" {
+		t.Title = fileTitle(path)
+	}
+	return t, nil
+}
+
+// ProbeAll reads many files, eight at a time. The answer has one place for
+// each path, nil where the file could not be read.
+func ProbeAll(paths []string) []*Track {
+	tracks := make([]*Track, len(paths))
+	var wg sync.WaitGroup
+	turns := make(chan struct{}, 8)
+	for i, p := range paths {
+		wg.Add(1)
+		turns <- struct{}{}
+		go func() {
+			defer wg.Done()
+			tracks[i], _ = Probe(p)
+			<-turns
+		}()
+	}
+	wg.Wait()
+	return tracks
+}
+
+// expand puts the sound files of a folder in the folder's place, in the order
+// of their names.
+func expand(paths []string) []string {
+	var all []string
+	for _, p := range paths {
+		if st, err := os.Stat(p); err != nil || !st.IsDir() {
+			all = append(all, p)
+			continue
+		}
+		var inside []string
+		filepath.WalkDir(p, func(f string, e os.DirEntry, err error) error {
+			if err == nil && !e.IsDir() && soundFiles[strings.ToLower(filepath.Ext(f))] {
+				inside = append(inside, f)
+			}
+			return nil
+		})
+		sort.Slice(inside, func(i, j int) bool { return byName(inside[i], inside[j]) })
+		all = append(all, inside...)
+	}
+	return all
+}
+
+// byName orders names as a person does: "2 Two" before "10 Ten".
+func byName(a, b string) bool {
+	x, y := []rune(strings.ToLower(a)), []rune(strings.ToLower(b))
+	digit := func(r rune) bool { return r >= '0' && r <= '9' }
+	number := func(s []rune) (value string, rest []rune) {
+		n := 0
+		for n < len(s) && digit(s[n]) {
+			n++
+		}
+		return strings.TrimLeft(string(s[:n]), "0"), s[n:]
+	}
+	for len(x) > 0 && len(y) > 0 {
+		if digit(x[0]) && digit(y[0]) {
+			var m, n string
+			m, x = number(x)
+			n, y = number(y)
+			if len(m) != len(n) {
+				return len(m) < len(n)
+			}
+			if m != n {
+				return m < n
+			}
+			continue
+		}
+		if x[0] != y[0] {
+			return x[0] < y[0]
+		}
+		x, y = x[1:], y[1:]
+	}
+	if len(x) != len(y) {
+		return len(x) < len(y)
+	}
+	return a < b
+}
+
+// ReadPlaylist reads an M3U playlist. What it says of a file is kept, for the
+// files that can't be found now. Names without a folder are looked for next to
+// the playlist.
+func ReadPlaylist(path string) ([]*Track, error) {
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	var tracks []*Track
+	var info string
+	for _, line := range strings.Split(strings.TrimPrefix(string(b), "\ufeff"), "\n") {
+		line = strings.TrimSpace(line)
+		if rest, ok := strings.CutPrefix(line, "#EXTINF:"); ok {
+			info = rest
+		}
+		if line == breakMark {
+			tracks = append(tracks, &Track{Title: "Talk break"})
+		}
+		if line == "" || line[0] == '#' {
+			continue
+		}
+		if u, err := url.Parse(line); err == nil && u.Scheme == "file" {
+			line = u.Path
+		}
+		if !filepath.IsAbs(line) {
+			line = filepath.Join(filepath.Dir(path), line)
+		}
+		t := &Track{Path: line, Title: fileTitle(line)}
+		if length, name, ok := strings.Cut(info, ","); ok {
+			if d, _ := strconv.ParseFloat(strings.TrimSpace(length), 64); d > 0 {
+				t.Length = d
+			}
+			if artist, title, ok := strings.Cut(name, " - "); ok {
+				t.Artist, t.Title = strings.TrimSpace(artist), strings.TrimSpace(title)
+			} else if name = strings.TrimSpace(name); name != "" {
+				t.Title = name
+			}
+		}
+		tracks = append(tracks, t)
+		info = ""
+	}
+	return tracks, nil
+}
+
+// WritePlaylist writes an M3U playlist that other programs can read too.
+func WritePlaylist(path string, tracks []*Track) error {
+	var b strings.Builder
+	b.WriteString("#EXTM3U\n")
+	for _, t := range tracks {
+		if t.isBreak() {
+			b.WriteString(breakMark + "\n")
+			continue
+		}
+		name := t.Title
+		if t.Artist != "" {
+			name = t.Artist + " - " + t.Title
+		}
+		fmt.Fprintf(&b, "#EXTINF:%d,%s\n%s\n", int(t.Length+0.5), strings.ReplaceAll(name, "\n", " "), t.Path)
+	}
+	return writeWhole(path, []byte(b.String()), 0o644)
+}

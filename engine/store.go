@@ -1,0 +1,110 @@
+package main
+
+import (
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+)
+
+// Settings is what the person chose, in ~/.config/sona-broadcast/settings.json.
+type Settings struct {
+	HearOn      string            `json:"hear_on"`      // where the person hears the show; "" is the computer's choice
+	ListenOn    string            `json:"listen_on"`    // where they listen ahead
+	Microphone  string            `json:"microphone"`   // "" is the computer's choice
+	AlsoTo      string            `json:"also_to"`      // the finished show also goes there; "" is nowhere
+	Overlap     float64           `json:"overlap"`      // seconds a song starts before the sound of the last one ends
+	Fade        float64           `json:"fade"`         // seconds a song takes to go when it is stopped
+	UnderVoice  float64           `json:"under_voice"`  // percent of its loudness the music keeps under the voice
+	HearMic     bool              `json:"hear_mic"`     // the person hears their own voice
+	EndWarning  float64           `json:"end_warning"`  // seconds before the end of a song; 0 is never
+	MicReminder float64           `json:"mic_reminder"` // seconds an open microphone may stay so; 0 is for ever
+	Jingles     map[string]string `json:"jingles"`      // "1" to "24", and the file
+	Station     Station           `json:"station"`      // where the show is sent; its password is in a file of its own
+	AllButtons  bool              `json:"all_buttons"`  // the window shows a button for everything
+}
+
+func defaults() Settings {
+	return Settings{Fade: 1.5, UnderVoice: 25, EndWarning: 10, MicReminder: 120,
+		Jingles: map[string]string{}}
+}
+
+// tidy brings numbers that make no sense back to where they do.
+func (s *Settings) tidy() {
+	s.Overlap = min(max(s.Overlap, 0), 15)
+	s.Fade = min(max(s.Fade, 0), 15)
+	s.UnderVoice = min(max(s.UnderVoice, 0), 100)
+	s.EndWarning = min(max(s.EndWarning, 0), 120)
+	s.MicReminder = min(max(s.MicReminder, 0), 3600)
+	s.Station.tidy()
+	if s.Jingles == nil {
+		s.Jingles = map[string]string{}
+	}
+}
+
+// Kept is the show as it was when the engine last ended, in
+// ~/.local/state/sona-broadcast/show.json.
+type Kept struct {
+	Lines     []*Line `json:"lines"`
+	Position  int     `json:"position"`
+	Automatic bool    `json:"automatic"`
+}
+
+// readJSON reads a file into v. A file that is not there is no error. One that
+// can't be understood is put aside under another name, so that nothing of the
+// person's is lost, and its new name is returned.
+func readJSON(path string, v any) (aside string, err error) {
+	b, err := os.ReadFile(path)
+	if os.IsNotExist(err) {
+		return "", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	if err = json.Unmarshal(b, v); err == nil {
+		return "", nil
+	}
+	for n := 1; ; n++ {
+		aside = fmt.Sprintf("%s.unreadable-%d", path, n)
+		if _, e := os.Lstat(aside); os.IsNotExist(e) {
+			return aside, os.Rename(path, aside)
+		}
+	}
+}
+
+func writeJSON(path string, v any) error {
+	b, err := json.MarshalIndent(v, "", " ")
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return err
+	}
+	return writeWhole(path, append(b, '\n'), 0o600)
+}
+
+// writeWhole replaces a file in one step. After a crash or a power cut there
+// is the old file or the new one, never half of one.
+func writeWhole(path string, b []byte, mode os.FileMode) error {
+	f, err := os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+"-*")
+	if err != nil {
+		return err
+	}
+	_, err = f.Write(b)
+	if err == nil {
+		err = f.Chmod(mode)
+	}
+	if err == nil {
+		err = f.Sync()
+	}
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	if err == nil {
+		err = os.Rename(f.Name(), path)
+	}
+	if err != nil {
+		os.Remove(f.Name())
+	}
+	return err
+}

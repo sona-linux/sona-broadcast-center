@@ -1,0 +1,176 @@
+# What Linda says in the window, step by step, in a hidden Sona computer.
+#
+# This runs in Sona's own test machine: in Sona's flake.nix, a test like
+# sona-mud-keys-test with this program, xdotool and some songs in
+# share/radio-songs added to environment.systemPackages. It prints a line
+# "LINDA [step] keys -> words" for each step. A person or an AI helper reads
+# them: whether something is said well is not a thing to compare by machine.
+# Run it after every change of what is said, of a key or of a widget.
+# December 27, 2026: it found that letters alone never arrive while a list has
+# the keyboard (Linda goes to the line that begins with them), and that a name
+# given to a combo box hides its value.
+
+import datetime
+import re
+import time
+
+LOG = "/home/sona/.local/state/linda/nvda.log"
+WORK = "/tmp/mud-keys-test"
+MUD_LOG = WORK + "/mud.log"
+GAME_LOG = WORK + "/game.log"
+PORT = 47123
+RESULTS = []
+
+
+def secs(n):
+    return datetime.timedelta(seconds=n)
+
+
+def person(command):
+    return "sona-test-as " + "'" + command.replace("'", "'\\''") + "'"
+
+
+def run(command, timeout=60):
+    return machine.succeed(person(command), timeout=secs(timeout))
+
+
+def background(command):
+    machine.execute(person(command) + " >/dev/null 2>&1 &")
+
+
+def size(path):
+    return int(machine.execute(f"stat -c %s {path} 2>/dev/null || echo 0")[1].strip() or 0)
+
+
+def since(path, start):
+    return machine.execute(f"tail -c +{start + 1} {path} 2>/dev/null || true")[1]
+
+
+def press(*keys, pause=0.5):
+    for k in keys:
+        machine.send_key(k, log=False)
+        time.sleep(pause)
+
+
+def type_words(words):
+    for letter in words:
+        press("spc" if letter == " " else letter, pause=0.25)
+
+
+def spoken(start):
+    said_now = []
+    for line in since(LOG, start).splitlines():
+        if line.startswith("Speaking ["):
+            said_now.extend(re.findall(r"'((?:[^'\\]|\\.)*)'|\"((?:[^\"\\]|\\.)*)\"", line))
+    return " | ".join(a or b for a, b in said_now if not re.fullmatch(r"[a-z]{2,3}_[A-Z]{2}", a or b))
+
+
+def linda_said(start, *words, timeout=15):
+    deadline = time.time() + timeout
+    text = ""
+    while time.time() < deadline:
+        text = spoken(start)
+        if text and all(w.lower() in text.lower() for w in words):
+            return text
+        time.sleep(0.4)
+    missing = [w for w in words if w.lower() not in text.lower()]
+    raise AssertionError(f"Linda did not say {missing or 'anything'}; it said: {text or 'nothing'}")
+
+
+
+def step(name, *keys, wait=2.5, pause=0.6):
+    start = size(LOG)
+    press(*keys, pause=pause)
+    time.sleep(wait)
+    print(f"LINDA [{name}] {' '.join(keys)} -> {spoken(start) or 'NOTHING'}", flush=True)
+
+def shot(n):
+    machine.screenshot(n)
+
+start_all()
+machine.wait_for_unit("multi-user.target")
+machine.wait_for_x()
+machine.wait_until_succeeds("pgrep -u sona -f 'bin/[.]?sona-session'", timeout=secs(180))
+machine.wait_until_succeeds("pgrep -u sona -f 'bin/[.]?marco'", timeout=secs(180))
+machine.wait_until_succeeds(person("linda -k"), timeout=secs(240))
+machine.wait_for_file("/home/sona/.Xauthority")
+machine.succeed("xauth merge /home/sona/.Xauthority")
+machine.wait_for_window("Sona tour", timeout=secs(240))
+time.sleep(15)
+
+press("esc")
+time.sleep(3)
+background("linda --debug-logging")
+machine.wait_until_succeeds(f"grep -q 'Speaking \\[' {LOG}", timeout=secs(120))
+time.sleep(5)
+run("mkdir -p ~/Music/Show && cp /run/current-system/sw/share/radio-songs/* ~/Music/Show/ && chmod -R u+w ~/Music/Show")
+start = size(LOG)
+background("sona-broadcast")
+time.sleep(8)
+print("LINDA [opens] ->", spoken(start), flush=True)
+shot("open")
+step("paste with nothing", "ctrl-v")
+start = size(LOG)
+background("caja --browser ~/Music/Show")
+time.sleep(7)
+print("LINDA [file manager] ->", spoken(start), flush=True)
+step("file manager select all", "ctrl-a")
+step("file manager copy", "ctrl-c")
+step("alt tab", "alt-tab", wait=3)
+step("paste", "ctrl-v", wait=4)
+shot("pasted")
+step("down", "down")
+step("down", "down")
+step("up", "up")
+step("home", "home")
+step("extend", "shift-down")
+step("home", "home")
+step("space starts", "spc", wait=4)
+step("what is going on", "ctrl-i", wait=5)
+step("time left", "ctrl-t")
+step("mic on", "ctrl-m", wait=4)
+step("down while mic is open", "down")
+step("mic off", "ctrl-m")
+step("move down", "alt-down", wait=3)
+step("cut", "ctrl-x")
+step("end", "end")
+step("paste the cut one", "ctrl-v", wait=3)
+step("delete", "delete", wait=3)
+step("undo", "ctrl-z", wait=3)
+step("tab to the song buttons", "tab")
+step("right", "right")
+step("right", "right")
+step("tab", "tab")
+step("tab", "tab")
+step("jingles down", "down")
+step("messages", "alt-3")
+step("messages up", "up")
+step("running order again", "alt-1")
+step("listen ahead", "ctrl-l", wait=4)
+step("stop listening", "esc")
+step("home", "home")
+step("a letter goes to a song", "d")
+step("play now", "ctrl-ret", wait=4)
+step("find", "ctrl-f")
+step("find typed", "r", "i", "v", "e", "r", "ret", wait=3, pause=0.2)
+step("menu", "alt-s", wait=3)
+step("menu down", "down")
+step("menu closes", "esc", "esc")
+step("menu key", "compose", wait=3)
+step("menu closes", "esc")
+step("settings", "ctrl-comma", wait=4)
+shot("settings")
+step("settings tab", "tab")
+step("settings tab", "tab")
+step("settings tab", "tab")
+step("settings tab", "tab")
+step("settings up", "up")
+step("settings close", "esc")
+step("help", "ctrl-h", wait=4)
+step("help down", "down")
+step("help close", "esc")
+step("end of show", "ctrl-e", wait=4)
+step("next song", "spc", wait=4)
+step("stop", "ctrl-backspace", wait=3)
+step("clear", "ctrl-delete", wait=3)
+print(machine.execute("cat /home/sona/.local/state/sona-broadcast/engine.log; journalctl -b --no-pager | grep -iE 'sona-broadcast|Traceback' | tail -20")[1], flush=True)
