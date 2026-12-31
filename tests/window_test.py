@@ -307,6 +307,12 @@ def station(program):
     server = Station()
     d.hears("The running order is empty")
     e.ask("add", paths=[song("one.flac", 400, 60, title="one")])
+    # Control+N works in the list of stations also while it is empty.
+    d.key("ctrl+shift+b", wait=0.8)
+    d.key("ctrl+n", wait=0.8)
+    check(d.windows("New station"), "Control+N asks for the first station in the empty list")
+    d.key("Escape", wait=0.5)
+    d.key("Escape", wait=0.5)
     # The buttons: only the important ones, and each can be reached.
     d.key("alt+1", "shift+Tab", "space", wait=0.8)
     check(d.windows("New station"), "the first button is Go on air, and asks for the station")

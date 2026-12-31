@@ -275,7 +275,8 @@ class Stations(Gtk.Dialog):
         self.stations = []
         self.list = List("Stations")
         self.list.connect("row-activated", lambda *_a: self.with_one(window.station_change))
-        self.list.connect("key-press-event", self.on_key)
+        self.list.connect("key-press-event", self.on_list_key)
+        self.connect("key-press-event", self.on_key)
         self.list.connect("cursor-changed", lambda *_a: self.name_buttons())
         inside = self.get_content_area()
         inside.set_spacing(8)
@@ -300,7 +301,7 @@ class Stations(Gtk.Dialog):
         states = {one["id"]: one["state"] for one in stream.get("stations") or []}
         self.list.fill([(s["id"], words.station(s, states.get(s["id"]))) for s in stations])
         self.about.set_text("Control+B in the main window sends your show to every station that is used." if stations
-                            else "There is no station yet.")
+                            else "There is no station yet. Control+N adds one.")
         self.name_buttons()
 
     def one(self):
@@ -319,12 +320,17 @@ class Stations(Gtk.Dialog):
             self.buttons[name].set_sensitive(bool(s))
         self.buttons["use"].set_label("Do not _use it" if s and s["use"] else "_Use it")
 
-    def on_key(self, _list, event):
+    def on_key(self, _dialog, event):
+        """Control+N works on the buttons too: an empty list has no line to be on."""
         held = event.state & Gtk.accelerator_get_default_mod_mask()
+        if Gdk.keyval_name(event.keyval) not in ("n", "N") or held != Gdk.ModifierType.CONTROL_MASK:
+            return False
+        self.owner.station_add()
+        return True
+
+    def on_list_key(self, _list, event):
         key = Gdk.keyval_name(event.keyval)
-        if key in ("n", "N") and held == Gdk.ModifierType.CONTROL_MASK:
-            self.owner.station_add()
-        elif held:
+        if event.state & Gtk.accelerator_get_default_mod_mask():
             return False
         elif key in ("space", "KP_Space"):
             self.with_one(self.owner.station_use)

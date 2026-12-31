@@ -14,6 +14,9 @@ import datetime
 import re
 import time
 
+# The test machine gives these.
+machine, start_all = globals()["machine"], globals()["start_all"]
+
 LOG = "/home/sona/.local/state/linda/nvda.log"
 WORK = "/tmp/mud-keys-test"
 MUD_LOG = WORK + "/mud.log"

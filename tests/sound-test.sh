@@ -2,7 +2,7 @@
 # Tests the engine with a sound system of its own; nothing of it is heard.
 #   tests/sound-test.sh ENGINE [PART...]
 set -uo pipefail
-cd "$(dirname "$0")/.."
+cd "$(dirname "$0")/.." || exit
 engine=$(realpath "$1") && shift
 [ $# -gt 0 ] || set -- show busy devices no-microphone restart station
 logs=$(mktemp -d /tmp/sbc-logs-XXXXXX) && trap 'rm -rf "$logs"' EXIT

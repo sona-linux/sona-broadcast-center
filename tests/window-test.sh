@@ -3,7 +3,7 @@
 # own; nothing of it is seen or heard.
 #   tests/window-test.sh PROGRAM [PART...]     (PROGRAM: result/bin/sona-broadcast)
 set -uo pipefail
-cd "$(dirname "$0")/.."
+cd "$(dirname "$0")/.." || exit
 program=$(realpath "$1") && shift
 [ $# -gt 0 ] || set -- show paste jingles crash station breaks
 logs=$(mktemp -d /tmp/sbc-logs-XXXXXX) && trap 'rm -rf "$logs"' EXIT
