@@ -24,6 +24,20 @@ a terminal: `sona add sona-broadcast-center`. Control+H in the window lists ever
   a sound on a key.
 - Two short beeps, which only you hear, come 10 seconds before a song ends. The
   settings (Control+Comma) change that, from never to 2 minutes.
+- Control+Shift+M puts on the air what Sona Media Center plays, in the place of
+  a song, and takes it off again.
+
+## Sona Media Center on the air
+
+Open Sona Media Center, play something, and press Control+Shift+M in the
+Broadcast Center. No virtual cable is needed. Listeners hear it at its full
+level, whatever its volume is for you, and lower while your microphone is open.
+Jingles work over it. The next song, the talk break and Stop take it off the air;
+Sona Media Center itself goes on playing until you pause it there. Your screen
+reader is never in it.
+
+Broadcast only what you have the right to broadcast. Pandora, Spotify and Apple
+Music are for private listening.
 
 ## On the air
 

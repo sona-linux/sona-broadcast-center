@@ -22,6 +22,8 @@ from gi.repository import Gdk  # noqa: E402
 # about   one line for the help, and read after the name of the button
 Action = namedtuple("Action", "name words keys part row about")
 
+MEDIA_ON, MEDIA_OFF = "Media _Center on the air", "Media _Center off the air"
+
 ACTIONS = [
     # The show
     Action("broadcast", "_Go on air", ["Control+B"], "", "show",
@@ -33,6 +35,9 @@ ACTIONS = [
            "On: each song starts by itself when the one before ends. Off: you start each with Space."),
     Action("microphone", "_Microphone", ["Control+M"], "", "show",
            "Opens and closes your microphone. The music is lower while it is open. A rising tone: it is open."),
+    Action("media_center", MEDIA_ON, ["Control+Shift+M"], "", "show",
+           "Listeners hear what Sona Media Center plays, in the place of a song. The same key takes it off again, and so "
+           "does the next song. You hear it from Sona Media Center itself."),
     Action("talk", "Tal_k", ["Control+Shift+T"], "", "show",
            "Your talk break, all on one key. First the music fades out and your microphone opens. Press it again when "
            "you are done: the microphone closes and the next song starts."),
@@ -99,11 +104,11 @@ BY_NAME = {a.name: a for a in ACTIONS}
 MENUS = [("_Show", "show"), ("S_ong", "song"), ("_Running order", "order"), ("_Jingles", "jingle"), ("_Help", "rest")]
 
 # The buttons that are there until somebody asks for all of them.
-SIMPLE = {"broadcast", "talk", "talk_break", "next", "stop", "microphone", "play", "remove", "add", "paste", "jingle", "choose_jingle",
+SIMPLE = {"broadcast", "media_center", "talk", "talk_break", "next", "stop", "microphone", "play", "remove", "add", "paste", "jingle", "choose_jingle",
           "settings", "station", "all_buttons", "help", "close"}
 
 # Keys that do not repeat while they are held down.
-ONCE = {"broadcast", "talk", "station", "all_buttons", "next", "stop", "stop_now", "automatic", "microphone", "play", "play_now", "jingle", "listen", "listen_end",
+ONCE = {"broadcast", "media_center", "talk", "station", "all_buttons", "next", "stop", "stop_now", "automatic", "microphone", "play", "play_now", "jingle", "listen", "listen_end",
         "clear", "copy", "pick_up", "paste", "talk_break", "undo", "choose_jingle", "to_key", "close", "help", "settings"}
 
 NAMES = {"space": "Space", "MenuKB": "Menu", "Return": "Enter", "KP_Enter": "Enter", "ISO_Enter": "Enter", "comma": "Comma",
@@ -173,6 +178,8 @@ Alt+1: the running order, the songs of your show, from top to bottom.
 Alt+2: the jingles, on F1 to F12 and Control+F1 to Control+F12.
 Alt+3: the messages, everything that happened.
 In a row of buttons, Space and Enter press the button. Everywhere else in the window, Space starts the next song.
+
+Sona Media Center on the air: open Sona Media Center, play something in it, and press Control+Shift+M here. Listeners hear it in the place of a song, and your jingles and your microphone go with it. It is lower while your microphone is open. Control+Shift+M or the next song takes it off the air. Sona Media Center itself does not stop then: pause it there. Its volume is only for you; listeners always hear it at its full level. Broadcast only what you have the right to broadcast: Pandora, Spotify and Apple Music are for private listening.
 
 Songs from the file manager: select songs, folders or playlists there, press Control+C, come back here with Alt+Tab, \
 go to a song, and press Control+V. They go in after that song. Control+C here and Control+V in a folder of the file \

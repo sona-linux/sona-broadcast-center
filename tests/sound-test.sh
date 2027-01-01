@@ -4,7 +4,7 @@
 set -uo pipefail
 cd "$(dirname "$0")/.." || exit
 engine=$(realpath "$1") && shift
-[ $# -gt 0 ] || set -- show busy devices no-microphone restart station
+[ $# -gt 0 ] || set -- show busy devices no-microphone restart station media
 logs=$(mktemp -d /tmp/sbc-logs-XXXXXX) && trap 'rm -rf "$logs"' EXIT
 declare -A runs
 for part in "$@"; do

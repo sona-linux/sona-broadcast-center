@@ -40,8 +40,9 @@ type Event struct {
 
 // Mixer adds up the voices and the microphone, and makes three mixes:
 //
-//	program  for the listeners: music, jingles and the microphone
-//	monitor  what the person hears of it, without their own voice
+//	program  for the listeners: music, jingles, the microphone and Sona Media Center
+//	monitor  what the person hears of it, without their own voice, and without
+//	         Sona Media Center, which they already hear from itself
 //	cue      only for the person: listening ahead, warning tones
 type Mixer struct {
 	mu     sync.Mutex
@@ -50,7 +51,8 @@ type Mixer struct {
 	news   chan struct{} // there are events, or something to tell
 	tell   []string      // names of outputs that failed or came back
 	mic    *micInput
-	sinks  []*sink // copies of the program, for the station
+	media  *micInput // Sona Media Center, while it is on the air
+	sinks  []*sink   // copies of the program, for the station
 
 	Monitor, Cue, Program *output
 
@@ -61,13 +63,17 @@ type Mixer struct {
 	dim                bool // the person listens ahead on the same output
 	micPeak            float32
 
+	mediaGain, mediaTarget, mediaStep float32
+	mediaPeak                         float32 // since it was last asked for
+
 	air, cue, tmp, monitor, program []float32
 	queue                           []slot
 
 	// patient makes the mixer wait for a file that is read too slowly, where
 	// it would play on without it. For tests, which mix faster than it plays.
-	patient bool
-	openMic func(device string) (*micInput, error)
+	patient   bool
+	openMic   func(device string) (*micInput, error)
+	openMedia func() (*micInput, error)
 
 	stop, stopped chan struct{}
 }
@@ -85,8 +91,8 @@ func NewMixer() *Mixer {
 		Monitor: newOutput("monitor"), Cue: newOutput("cue"), Program: newOutput("program"),
 		airGain: 1, dimGain: 1, under: 0.25,
 		air: block(), cue: block(), tmp: block(), monitor: block(), program: block(),
-		openMic: openMic,
-		stop:    make(chan struct{}), stopped: make(chan struct{}),
+		openMic: openMic, openMedia: openMedia,
+		stop: make(chan struct{}), stopped: make(chan struct{}),
 	}
 }
 
@@ -218,6 +224,13 @@ func (m *Mixer) render() {
 			m.mic.dry += BlockTime
 		}
 	}
+	var media []float32
+	if m.media != nil {
+		media = m.media.take()
+		for _, x := range media {
+			m.mediaPeak = max(m.mediaPeak, x, -x)
+		}
+	}
 	airTarget, dimTarget := float32(1), float32(1)
 	if m.micTarget > 0 {
 		airTarget = m.under
@@ -233,7 +246,12 @@ func (m *Mixer) render() {
 			ml, mr = mic[i]*m.micGain, mic[i+1]*m.micGain
 			m.micPeak = max(m.micPeak, ml, -ml, mr, -mr)
 		}
-		m.program[i], m.program[i+1] = softClip(l+ml), softClip(r+mr)
+		var cl, cr float32
+		if media != nil { // It is lowered under the voice, as the music is.
+			g := m.mediaGain * m.airGain
+			cl, cr = media[i]*g, media[i+1]*g
+		}
+		m.program[i], m.program[i+1] = softClip(l+ml+cl), softClip(r+mr+cr)
 		if !m.hearMic {
 			ml, mr = 0, 0
 		}
@@ -241,6 +259,7 @@ func (m *Mixer) render() {
 		m.airGain = approach(m.airGain, airTarget, step)
 		m.dimGain = approach(m.dimGain, dimTarget, step)
 		m.micGain = approach(m.micGain, m.micTarget, step)
+		m.mediaGain = approach(m.mediaGain, m.mediaTarget, m.mediaStep)
 	}
 	for i := range m.cue {
 		m.cue[i] = softClip(m.cue[i])
@@ -258,6 +277,10 @@ func (m *Mixer) render() {
 	if m.mic != nil && m.micGain == 0 && m.micTarget == 0 {
 		m.mic.Close()
 		m.mic = nil
+	}
+	if m.media != nil && m.mediaGain == 0 && m.mediaTarget == 0 {
+		m.media.Close()
+		m.media = nil
 	}
 }
 
@@ -420,6 +443,50 @@ func (m *Mixer) MicState() (gives, over bool, peak float32) {
 	return m.mic.gave, m.mic.over(), m.micPeak
 }
 
+// SetMedia puts what Sona Media Center plays on the air, or takes it off,
+// within some seconds.
+func (m *Mixer) SetMedia(on bool, secs float64) error {
+	m.mu.Lock()
+	m.mediaStep = 1
+	if secs > 0 {
+		m.mediaStep = 1 / float32(secs*Rate)
+	}
+	if !on {
+		m.mediaTarget = 0
+		if secs <= 0 {
+			m.mediaGain = 0
+		}
+		m.mu.Unlock()
+		return nil
+	}
+	if m.media != nil && !m.media.dead.Load() {
+		m.mediaTarget = 1
+		m.mu.Unlock()
+		return nil
+	}
+	m.mu.Unlock()
+	media, err := m.openMedia() // This takes a moment: the sound goes on meanwhile.
+	if err != nil {
+		return err
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.media != nil {
+		m.media.Close()
+	}
+	m.media, m.mediaTarget, m.mediaPeak = media, 1, 0
+	return nil
+}
+
+// MediaState says whether Sona Media Center is gone, and the loudest it gave
+// since this was asked last.
+func (m *Mixer) MediaState() (gone bool, peak float32) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	peak, m.mediaPeak = m.mediaPeak, 0
+	return m.media == nil || m.media.dead.Load(), peak
+}
+
 // SetLevels sets how loud the music stays under the voice (0 to 1), and
 // whether the person hears their own voice.
 func (m *Mixer) SetLevels(under float32, hearMic bool) {
@@ -450,6 +517,9 @@ func (m *Mixer) Shutdown() {
 	}
 	if m.mic != nil {
 		m.mic.Close()
+	}
+	if m.media != nil {
+		m.media.Close()
 	}
 	for _, o := range []*output{m.Program, m.Monitor, m.Cue} {
 		o.Shut()

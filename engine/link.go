@@ -201,7 +201,7 @@ func init() {
 		// the show
 		"next": simple(func(s *Show, _ *request) reply {
 			song := func(l *Line) bool { return !l.isBreak() }
-			if s.upNext() == nil || s.cur == nil && !slices.ContainsFunc(s.lines[s.pos:], song) {
+			if s.upNext() == nil || s.cur == nil && !s.mediaOn && !slices.ContainsFunc(s.lines[s.pos:], song) {
 				return refused("end")
 			}
 			if !s.next(true) {
@@ -228,6 +228,13 @@ func init() {
 			err := s.setMic(r.On)
 			if err == nil {
 				s.micTones(r.On)
+			}
+			return outcome(err)
+		}),
+		"media-center": simple(func(s *Show, r *request) reply {
+			err := s.setMedia(r.On)
+			if err == nil {
+				s.mediaTones(r.On)
 			}
 			return outcome(err)
 		}),
@@ -378,6 +385,15 @@ func (s *Show) micTones(open bool) {
 	s.mix.Add(NewTones(70, tones...))
 }
 
+// mediaTones are deeper than those of the microphone.
+func (s *Show) mediaTones(on bool) {
+	tones := []float64{880, 587}
+	if on {
+		tones = []float64{587, 880}
+	}
+	s.mix.Add(NewTones(70, tones...))
+}
+
 // add puts files, folders and playlists into the running order, after a line.
 func (s *Show) add(paths []string, after int64, answer func(reply)) {
 	s.later(func() func() {
@@ -508,6 +524,9 @@ func devices(kind string) ([]device, error) {
 	}
 	all := []device{}
 	for _, d := range found {
+		if d.Name == mediaSink {
+			continue // The show can't go into what may itself be on the air.
+		}
 		label := d.Description
 		if label == "" || label == "(null)" {
 			label = d.Name
@@ -544,7 +563,7 @@ func (s *Show) orderNow() reply {
 
 func (s *Show) airNow() reply {
 	tenth := func(x float64) float64 { return math.Round(x*10) / 10 }
-	a := reply{"automatic": s.automatic, "microphone": s.micOn}
+	a := reply{"automatic": s.automatic, "microphone": s.micOn, "media_center": s.mediaOn}
 	if s.cur != nil {
 		a["line"] = s.cur.line.ID
 		a["position"] = tenth(s.cur.voice.Position())

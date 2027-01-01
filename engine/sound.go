@@ -392,14 +392,16 @@ func (o *output) run(m *Mixer) {
 	}
 }
 
-// micInput is the microphone while it is open.
+// micInput is the microphone while it is open, or Sona Media Center while it
+// is on the air.
 type micInput struct {
-	cmd    *exec.Cmd
-	blocks chan []float32
-	primed bool
-	dead   atomic.Bool   // its recorder has ended
-	gave   bool          // sound has come from it; this and the next belong to the mixer
-	dry    time.Duration // for how long none came
+	cmd              *exec.Cmd
+	blocks           chan []float32
+	cushion, backlog int // how many blocks it waits for, and how many it keeps
+	primed           bool
+	dead             atomic.Bool   // its recorder has ended
+	gave             bool          // sound has come from it; this and the next belong to the mixer
+	dry              time.Duration // for how long none came
 }
 
 // over says that nothing comes from it any more.
@@ -408,6 +410,7 @@ func (mic *micInput) over() bool { return mic.dead.Load() || mic.dry > 1500*time
 var (
 	errNoMic    = errors.New("no-microphone")
 	errOwnSound = errors.New("own-sound") // the computer's own choice is one of its outputs
+	errNoMedia  = errors.New("no-media-center")
 )
 
 // usualMic is the microphone the computer uses when nobody chose one. It has
@@ -435,7 +438,35 @@ func usualMic() (string, error) {
 const (
 	micCushion = 4
 	micBacklog = 8
+
+	// Nobody hears how late music is, but everybody hears a gap in it.
+	mediaCushion = 8
+	mediaBacklog = 24
 )
+
+// mediaSink is the output that all sound of Sona Media Center goes through. It
+// is there while that program is open. Its volume comes after it, so that
+// listeners do not hear it when the person turns Sona Media Center down.
+const mediaSink = "sona-media-center"
+
+// openMedia takes the sound of Sona Media Center, and of nothing else.
+func openMedia() (*micInput, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	out, err := exec.CommandContext(ctx, "pactl", "list", "short", "sources").Output()
+	if err != nil {
+		return nil, fmt.Errorf("the sound system does not answer: %w", err)
+	}
+	const source = mediaSink + ".monitor"
+	if !strings.Contains(string(out), "\t"+source+"\t") {
+		return nil, errNoMedia
+	}
+	return record(source, "media center", 60*time.Millisecond, mediaCushion, mediaBacklog)
+}
+
+func newInput(cushion, backlog int) *micInput {
+	return &micInput{cushion: cushion, backlog: backlog, blocks: make(chan []float32, 2*backlog)}
+}
 
 func openMic(device string) (*micInput, error) {
 	if device == "" {
@@ -444,15 +475,21 @@ func openMic(device string) (*micInput, error) {
 			return nil, err
 		}
 	}
-	cmd := pacat("--record", device, "microphone", 30*time.Millisecond, onlyThere(device)...)
+	return record(device, "microphone", 30*time.Millisecond, micCushion, micBacklog)
+}
+
+// record takes the sound of one device until it is closed, or the device goes.
+func record(device, name string, latency time.Duration, cushion, backlog int) (*micInput, error) {
+	cmd := pacat("--record", device, name, latency, onlyThere(device)...)
 	out, err := cmd.StdoutPipe()
 	if err != nil {
 		return nil, err
 	}
 	if err := cmd.Start(); err != nil {
-		return nil, fmt.Errorf("the microphone could not be opened: %w", err)
+		return nil, fmt.Errorf("the %s could not be opened: %w", name, err)
 	}
-	mic := &micInput{cmd: cmd, blocks: make(chan []float32, 2*micBacklog)}
+	mic := newInput(cushion, backlog)
+	mic.cmd = cmd
 	go func() {
 		buf := make([]byte, BlockBytes)
 		for {
@@ -472,14 +509,14 @@ func openMic(device string) (*micInput, error) {
 
 // take gives the next block, or nil.
 func (mic *micInput) take() []float32 {
-	if !mic.primed && len(mic.blocks) < micCushion {
+	if !mic.primed && len(mic.blocks) < mic.cushion {
 		return nil
 	}
 	mic.primed = true
 	for {
 		select {
 		case b := <-mic.blocks:
-			if len(mic.blocks) <= micBacklog {
+			if len(mic.blocks) <= mic.backlog {
 				return b
 			}
 		default:

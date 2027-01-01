@@ -137,6 +137,9 @@ WHY = {
     "permission": "You may not open that file.",
     "no-sound": "There is no sound in that file.",
     "no-microphone": "There is no microphone.",
+    "no-media-center": "Sona Media Center is not open. Open it, play something, and press Control+Shift+M here again.",
+    "not-understood": "The show is still run by an older version of this program. When nothing is on the air, close this "
+                      "window, wait two minutes, and open it again.",
     "no-station": "No station is set up yet.",
     "no-station-used": "No station is used. Control+Shift+B opens your stations, and Space there uses one.",
     "no-password": "The password of the station is missing. Control+Shift+B opens your stations.",
@@ -257,6 +260,11 @@ def note(n, automatic=True):
         return ("The microphone is open, but only silence comes from it. Is it switched off?",) * 2
     if what == "mic-long":
         return (f"The microphone has been open for {length(n.get('seconds', 0))}.",) * 2
+    if what == "media-lost":
+        return ("Sona Media Center was closed. It is off the air, and nothing is playing" + (
+            f". Space plays {name(following)}." if following else "."),) * 2
+    if what == "media-silent":
+        return ("Sona Media Center is on the air, but nothing is to be heard from it.",) * 2
     if what in ("output-lost", "output-back"):
         place = OUTPUTS.get(n.get("output"), "a sound device")
         if what == "output-back":

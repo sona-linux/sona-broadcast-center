@@ -21,6 +21,9 @@ type rig struct {
 	program, monitor, cue []float32 // the left side
 	mic                   *micInput
 	voice                 float32 // what the microphone gives
+	media                 *micInput
+	playing               float32 // what Sona Media Center gives
+	closed                bool    // it is not open
 	unplugged             bool    // it gives nothing at all
 	blocks                int
 	messages              []map[string]any // what the window was told, since it was looked at
@@ -33,8 +36,15 @@ func newRig(t *testing.T) *rig {
 	mix := NewMixer()
 	mix.patient = true
 	mix.openMic = func(string) (*micInput, error) {
-		r.mic = &micInput{blocks: make(chan []float32, 2*micBacklog)}
+		r.mic = newInput(micCushion, micBacklog)
 		return r.mic, nil
+	}
+	mix.openMedia = func() (*micInput, error) {
+		if r.closed {
+			return nil, errNoMedia
+		}
+		r.media = newInput(mediaCushion, mediaBacklog)
+		return r.media, nil
 	}
 	r.s = NewShow(mix, filepath.Join(dir, "config", "settings.json"), filepath.Join(dir, "state", "show.json"))
 	start := time.Date(2026, 12, 26, 20, 0, 0, 0, time.UTC)
@@ -78,6 +88,15 @@ func (r *rig) play(secs float64) {
 			}
 			for !r.unplugged && len(r.mic.blocks) <= micCushion {
 				r.mic.blocks <- b
+			}
+		}
+		if r.media != nil {
+			b := make([]float32, BlockSamples)
+			for i := range b {
+				b[i] = r.playing
+			}
+			for len(r.media.blocks) <= mediaCushion {
+				r.media.blocks <- b
 			}
 		}
 		r.s.mix.render()

@@ -4,7 +4,7 @@ happens when a device goes away in the middle of a show.
     tests/private.sh python3 tests/sound_test.py ENGINE PART
 
 The parts can run at the same time: show, busy, devices, no-microphone,
-restart, station. Songs, jingles, the voice and the screen reader are tones, so that a
+restart, station, media. Songs, jingles, the voice and the screen reader are tones, so that a
 recording tells who was heard."""
 
 import json
@@ -15,8 +15,8 @@ import sys
 
 from rig import (RATE, Engine, Heard, Sound, Station, check, finish, out, proved_private, song, start, wait_for)
 
-VOICE, ONE, TWO, THREE, JINGLE, READER = 250, 400, 600, 800, 1000, 2500
-TONES = (VOICE, ONE, TWO, THREE, JINGLE, READER)
+VOICE, ONE, TWO, THREE, JINGLE, MEDIA, READER = 250, 400, 600, 800, 1000, 1500, 2500
+TONES = (VOICE, ONE, TWO, THREE, JINGLE, MEDIA, READER)
 
 
 def settings(**some):
@@ -241,6 +241,69 @@ def no_microphone(program):
     check(not h.when(READER, 0.002), "and still the screen reader is not on the air", h.when(READER, 0.002))
 
 
+def media(program):
+    """What Sona Media Center plays goes on the air by itself, at its full level."""
+    s = Sound(("speakers", "air"))
+    s.tone("speakers", READER)
+    s.tone("mic_in", VOICE)
+    settings(also_to="air", fade=0.5)
+    air = Tape(s, "air")
+    e = Engine(program)
+    e.start()
+    e.ask("add", paths=[song("one.flac", ONE, 60), song("two.flac", TWO, 60)])
+    e.ask("next")
+    e.wait(1)
+    answer = e.ask("media-center", on=True)
+    check(answer.get("why") == "no-media-center", "it is said that Media Center is not open", answer)
+    center = s.media_center()
+    # The person has turned it down for themselves.
+    def volume():
+        some = json.loads(out("pactl", "-f", "json", "list", "sink-inputs") or "[]")
+        return next((str(i["index"]) for i in some if i["properties"].get("node.name") == "sona-media-center.playback"), None)
+    out("pactl", "set-sink-input-volume", wait_for(volume) or "", "20%")
+    check(e.ask("media-center", on=True)["ok"], "Media Center goes on the air before it plays")
+    e.wait(3)
+    check(not e.note("media-lost", 0), "and stays there while it is silent", e.told)
+    s.tone("sona-media-center", MEDIA)
+    e.wait(1)
+    speakers = Tape(s, "speakers")
+    begin = air.now()
+    e.wait(6)
+    end = air.now()
+    h = air.heard()
+    print("the level on the air:", round(h.level(MEDIA, begin, end), 3))
+    check(about(h.level(MEDIA, begin, end), 0.1, 0.01), "it is on the air at its full level", h.level(MEDIA, begin, end))
+    check(not h.quiet(begin, end - 0.2), "without a gap", h.quiet(begin, end - 0.2))
+    check(h.level(ONE, begin, end) < 0.002, "the song has gone", h.level(ONE, begin, end))
+    own = speakers.heard().level(MEDIA, 1, 5)
+    check(own < 0.02, "the person hears it once, as quiet as they made it", own)
+    e.ask("microphone", on=True)
+    e.wait(1.5)
+    now = air.now()
+    h = air.heard()
+    check(h.level(VOICE, now - 0.8, now - 0.1) > 0.05 and about(h.level(MEDIA, now - 0.8, now - 0.1), 0.025, 0.006),
+          "it is lower under the voice", (h.level(VOICE, now - 0.8, now - 0.1), h.level(MEDIA, now - 0.8, now - 0.1)))
+    e.ask("microphone", on=False)
+    e.wait(1)
+    center.terminate()
+    check(e.note("media-lost", 5), "it is said when Media Center is closed", e.told)
+    e.wait(1.5)
+    now = air.now()
+    h = air.heard()
+    check(not h.when(READER, 0.002), "the screen reader was never on the air", h.when(READER, 0.002))
+    check(h.level(MEDIA, now - 0.8, now - 0.1) < 0.002, "and nothing of it is left")
+    s.media_center()
+    s.tone("sona-media-center", MEDIA)
+    check(e.ask("media-center", on=True)["ok"], "it goes on the air again")
+    e.wait(1.5)
+    e.ask("next")
+    e.wait(1.5)
+    now = air.now()
+    h = air.heard()
+    check(h.level(TWO, now - 0.6, now - 0.1) > 0.05 and h.level(MEDIA, now - 0.6, now - 0.1) < 0.002,
+          "the next song takes its place")
+
+
 def restart(program):
     """The sound system starts anew, and then the engine is ended by force."""
     s = Sound(("speakers",))
@@ -347,6 +410,6 @@ def station(program):
 
 if __name__ == "__main__":
     proved_private()
-    {"show": show, "busy": busy, "devices": devices, "no-microphone": no_microphone, "restart": restart, "station": station}[sys.argv[2]](
+    {"show": show, "busy": busy, "devices": devices, "no-microphone": no_microphone, "restart": restart, "station": station, "media": media}[sys.argv[2]](
         sys.argv[1])
     finish()
