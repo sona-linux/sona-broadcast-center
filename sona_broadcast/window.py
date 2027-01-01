@@ -30,6 +30,7 @@ class Window(Gtk.ApplicationWindow):
         self.air = {"automatic": True, "microphone": False, "jingles": []}
         self.jingles, self.settings = {}, {}
         self.stream = {"state": "off"}
+        self.record_folder = ""         # where recordings go when nobody chose a folder
         self.stations = None            # the list of stations, while it is open
         self.entries = {}               # the entries of the menus, by their actions
         self.folder = None              # where files were chosen last
@@ -237,6 +238,7 @@ class Window(Gtk.ApplicationWindow):
             return
         self.ready = True
         self.settings = h["settings"]
+        self.record_folder = h["record_folder"]
         self.show_buttons()
         self.show_stream(h["stream"])
         self.show_order(h["order"])
@@ -251,7 +253,7 @@ class Window(Gtk.ApplicationWindow):
         following = self.next_line()
         if self.order_list.current() is None or not self.broken:
             self.order_list.go(self.air.get("line") or (following["id"] if following else None))
-        if self.air.get("line") or self.stream["state"] != "off":
+        if self.air.get("line") or self.air.get("recording") or self.stream["state"] != "off":
             self.say(self.what_is_going_on())
         elif not self.order:
             self.say("The running order is empty. Control+N adds songs, and Control+V pastes them from the file "
@@ -300,7 +302,8 @@ class Window(Gtk.ApplicationWindow):
         self.broken = [t for t in self.broken if now - t < 60] + [now]
         if not why and len(self.broken) < 3:
             self.both("The sound part stopped, and what was playing with it. It is started again." + (
-                "" if self.stream["state"] == "off" else " You are off the air. Control+B connects you again."))
+                "" if self.stream["state"] == "off" else " You are off the air. Control+B connects you again.") + (
+                " It is not recorded any more." if self.air.get("recording") else ""))
             self.air = {"automatic": self.air["automatic"], "microphone": False, "jingles": []}
             self.engine.begin(self.hello)
             return
@@ -326,6 +329,7 @@ class Window(Gtk.ApplicationWindow):
         was, self.air = self.air, a
         if was.get("jingles") != a["jingles"]:
             self.show_jingles()
+        self.rename("record", "End the _recording" if a.get("recording") else "_Record")
         self.rename("talk", "Done tal_king" if a["microphone"] and not a.get("line") else "Tal_k")
         self.show_now()
 
@@ -369,6 +373,8 @@ class Window(Gtk.ApplicationWindow):
     def what_is_going_on(self):
         song, following = self.line(self.air.get("line")), self.next_line()
         out = [words.stream(self.stream)]
+        if self.air.get("recording"):
+            out.append("It is being recorded.")
         if song:
             left = self.air.get("left")
             out.append(f"Playing: {words.name(song)}" + (f", {words.left(left)} left." if left is not None else "."))
@@ -478,6 +484,10 @@ class Window(Gtk.ApplicationWindow):
         # Only tones, as for the microphone: words would go over the voice.
         self.engine.ask("talk", self.answered(lambda a: self.write(
             "Talk break. The microphone is open." if a["talking"] else "The talk break is over.")))
+
+    def act_record(self):
+        # The sound part says that it began, and how long it was.
+        self.engine.ask("record", self.answered(), on=not self.air.get("recording"))
 
     def act_time_left(self):
         song = self.line(self.air.get("line"))
@@ -816,7 +826,7 @@ class Window(Gtk.ApplicationWindow):
 
     def act_settings(self):
         def show(a):
-            got = dialogs.settings(self, self.settings, a)
+            got = dialogs.settings(self, self.settings, a, self.record_folder)
             if got is not None:
                 self.engine.ask("set", self.answered(said="Saved."), settings=got)
         self.engine.ask("devices", self.answered(show))
@@ -832,9 +842,11 @@ class Window(Gtk.ApplicationWindow):
 
     def act_close(self):
         if self.ready and (self.air.get("line") or self.air["microphone"] or self.air["jingles"]
-                           or self.stream["state"] != "off"):
+                           or self.air.get("recording") or self.stream["state"] != "off"):
             what = dialogs.ask(self, "The show is still running", "It can go on without this window. Open Sona Broadcast "
-                               "Center again to come back to it. The microphone is closed in any case.",
+                               "Center again to come back to it. The microphone is closed in any case." + (
+                                   " The recording goes on too, until you end it or stop the show." if self.air.get("recording")
+                                   else ""),
                                [("on", "_Let the show go on"), ("stop", "_Stop the show" + (
                                    "" if self.stream["state"] == "off" else " and go off the air"))])
             if what is None:
@@ -843,6 +855,8 @@ class Window(Gtk.ApplicationWindow):
                 self.engine.ask("microphone", on=False)
             if what == "stop":
                 self.engine.ask("stop")
+                if self.air.get("recording"):
+                    self.engine.ask("record", on=False)
                 self.engine.ask("broadcast", on=False)
         if self.ready:
             self.engine.ask("bye")

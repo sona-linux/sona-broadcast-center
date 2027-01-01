@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strconv"
+	"sync"
 	"sync/atomic"
 	"time"
 )
@@ -73,6 +74,7 @@ type Note struct {
 	Seconds float64   `json:"seconds,omitempty"`
 	Output  string    `json:"output,omitempty"`
 	Station string    `json:"station,omitempty"`
+	File    string    `json:"file,omitempty"`
 	Still   bool      `json:"still,omitempty"` // another station has the show
 	Why     string    `json:"why,omitempty"`
 }
@@ -126,6 +128,9 @@ type Show struct {
 	retryFirst time.Duration // how soon a station that is gone is tried again
 	titles     atomic.Int64  // goes up with each title, so that an old one is given up
 	newStream  bool
+
+	recorder  *Recorder      // while a recording runs
+	finishing sync.WaitGroup // recordings whose end is being written
 
 	notes                                []Note
 	windows                              map[*client]bool
@@ -224,6 +229,7 @@ func (s *Show) Run() {
 	}
 	last := slices.Collect(maps.Values(s.streams))
 	s.leaveAir()
+	s.recordStop()
 	enough := time.After(3 * time.Second)
 	for _, x := range last {
 		select {
@@ -231,6 +237,7 @@ func (s *Show) Run() {
 		case <-enough:
 		}
 	}
+	s.finishing.Wait() // ffmpeg gets recordEnding for it, and no more.
 	s.save()
 	s.mix.Shutdown()
 }
@@ -976,6 +983,7 @@ func (s *Show) tick() {
 	s.watchMic(now)
 	s.watchOutputs(now)
 	s.watchStream(now)
+	s.watchRecorder()
 	s.warn(now)
 	if l := s.upNext(); l != s.nextSeen {
 		s.nextSeen = l
@@ -992,7 +1000,7 @@ func (s *Show) tick() {
 	if s.keep && now.Sub(s.kept) > time.Second {
 		s.save()
 	}
-	idle := s.cur == nil && len(s.ringing) == 0 && !s.micOn && len(s.streams) == 0
+	idle := s.cur == nil && len(s.ringing) == 0 && !s.micOn && len(s.streams) == 0 && s.recorder == nil
 	if len(s.windows) == 0 && idle && now.Sub(s.aloneSince) > aloneFor {
 		s.over = true
 	}

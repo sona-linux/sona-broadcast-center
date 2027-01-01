@@ -4,7 +4,7 @@ the real file manager (Caja).
     tests/private.sh python3 tests/window_test.py PROGRAM PART
 
 The parts can run at the same time: show, paste, jingles, crash, station,
-breaks. What the
+breaks, record. What the
 window gives the screen reader to say is in a log; what is true is asked from
 the engine, as a second window would."""
 
@@ -94,7 +94,9 @@ def order(e, wanted, what):
 def end():
     for log in ("window.log", "screen.log"):
         with open("/tmp/" + log) as f:
-            bad = [x for x in f if any(w in x for w in ("Traceback", "Error:", "CRITICAL", "Gtk-WARNING")) and "caja" not in x]
+            bad = [x for x in f if any(w in x for w in ("Traceback", "Error:", "CRITICAL", "Gtk-WARNING")) and "caja" not in x
+                   # A drive of the real computer: /run is an empty one here.
+                   and "Failed to measure available space" not in x]
         check(not bad, f"nothing went wrong in {log}", "".join(bad)[:1500])
     finish()
 
@@ -445,6 +447,41 @@ def breaks(program):
     d.hears("Cut: Talk break.")
 
 
+def record(program):
+    """A recording, with the keyboard only."""
+    _s, d, _p, e = begin(program)
+    d.hears("The running order is empty")
+    e.ask("add", paths=[song("one.flac", 400, 60, title="one")])
+    d.key("space", "ctrl+r")
+    d.hears("Recording.")
+    d.key("ctrl+i")
+    d.hears("It is being recorded. Playing: one")
+    time.sleep(2)
+    d.key("ctrl+r")
+    d.hears("in the folder Sona Broadcasts.")
+    made = os.listdir("/tmp/home/Music/Sona Broadcasts")
+    check(len(made) == 1 and made[0].endswith(".mp3"), "there is one recording", made)
+    # Another folder, and every show by itself.
+    os.makedirs("/tmp/home/Music/Elsewhere")
+    d.key("ctrl+comma", wait=1)
+    d.key("alt+r", wait=1.2)
+    check(d.windows("The folder for recordings"), "the settings ask for the folder")
+    d.type("/tmp/home/Music/Elsewhere")
+    d.key("Return", wait=1)
+    d.key("alt+v", "alt+s", wait=0.6)
+    d.hears("Saved.")
+    now = e.ask("hello")["settings"]
+    check(now["record_folder"] == "/tmp/home/Music/Elsewhere" and now["record_on_air"], "the folder is another one", now)
+    d.key("ctrl+r")
+    d.hears("Recording.")
+    time.sleep(1)
+    d.key("ctrl+q", wait=1)
+    check(d.windows("The show is still running"), "it asks before it closes")
+    d.key("alt+s", wait=1)
+    check(wait_for(lambda: not e.ask("hello")["air"].get("recording"), 5), "the recording ends with the show")
+    check(len(os.listdir("/tmp/home/Music/Elsewhere")) == 1, "and is in the folder that was chosen")
+
+
 def engine_pid():
     for n in os.listdir("/proc"):
         if n.isdigit():
@@ -459,5 +496,6 @@ def engine_pid():
 
 if __name__ == "__main__":
     proved_private()
-    {"show": show, "paste": paste, "jingles": jingles, "crash": crash, "station": station, "breaks": breaks}[sys.argv[2]](os.path.realpath(sys.argv[1]))
+    {"show": show, "paste": paste, "jingles": jingles, "crash": crash, "station": station, "breaks": breaks,
+     "record": record}[sys.argv[2]](os.path.realpath(sys.argv[1]))
     end()

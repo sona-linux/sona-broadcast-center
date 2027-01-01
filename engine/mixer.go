@@ -50,7 +50,7 @@ type Mixer struct {
 	news   chan struct{} // there are events, or something to tell
 	tell   []string      // names of outputs that failed or came back
 	mic    *micInput
-	sinks  []*sink // copies of the program, for the station
+	sinks  []*sink // copies of the program, for the stations and a recording
 
 	Monitor, Cue, Program *output
 

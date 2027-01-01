@@ -36,6 +36,8 @@ ACTIONS = [
     Action("talk", "Tal_k", ["Control+Shift+T"], "", "show",
            "Your talk break, all on one key. First the music fades out and your microphone opens. Press it again when "
            "you are done: the microphone closes and the next song starts."),
+    Action("record", "_Record", ["Control+R"], "", "show",
+           "Records what listeners hear into a file, and ends the recording. You need not be on the air for it."),
     Action("time_left", "Time _left", ["Control+T"], "", "show", "How much of this song is left."),
     Action("status", "_What is going on", ["Control+I"], "", "show",
            "Whether you are on the air, what is playing, what comes next, and whether the microphone is open."),
@@ -99,11 +101,11 @@ BY_NAME = {a.name: a for a in ACTIONS}
 MENUS = [("_Show", "show"), ("S_ong", "song"), ("_Running order", "order"), ("_Jingles", "jingle"), ("_Help", "rest")]
 
 # The buttons that are there until somebody asks for all of them.
-SIMPLE = {"broadcast", "talk", "talk_break", "next", "stop", "microphone", "play", "remove", "add", "paste", "jingle", "choose_jingle",
+SIMPLE = {"broadcast", "record", "talk", "talk_break", "next", "stop", "microphone", "play", "remove", "add", "paste", "jingle", "choose_jingle",
           "settings", "station", "all_buttons", "help", "close"}
 
 # Keys that do not repeat while they are held down.
-ONCE = {"broadcast", "talk", "station", "all_buttons", "next", "stop", "stop_now", "automatic", "microphone", "play", "play_now", "jingle", "listen", "listen_end",
+ONCE = {"broadcast", "record", "talk", "station", "all_buttons", "next", "stop", "stop_now", "automatic", "microphone", "play", "play_now", "jingle", "listen", "listen_end",
         "clear", "copy", "pick_up", "paste", "talk_break", "undo", "choose_jingle", "to_key", "close", "help", "settings"}
 
 NAMES = {"space": "Space", "MenuKB": "Menu", "Return": "Enter", "KP_Enter": "Enter", "ISO_Enter": "Enter", "comma": "Comma",
@@ -163,6 +165,11 @@ on the air" was said. When the connection is lost, that is said, and it is tried
 You can have several stations. Control+Shift+B opens the list of them. Space there says whether a station is used, and \
 Control+B sends your show to all that are used, at the same time. Control+N adds a station, Enter changes one, and Delete \
 removes it. To hear or see a password, change the station and check "Show the password".
+
+Control+R records your show, and ends the recording. In the file is what listeners hear: the music, the jingles and \
+your voice, never your screen reader. The recordings go into the folder Sona Broadcasts in your music folder. The \
+settings can choose another folder, another kind of file, and that every show is recorded by itself while you are on \
+the air.
 
 Two short beeps mean that the song ends in 10 seconds. Only you hear them. In the settings you can make that up to 2 \
 minutes, or switch it off.

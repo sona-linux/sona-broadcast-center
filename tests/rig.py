@@ -191,6 +191,14 @@ class Heard:
         return [(begin + a / 50, begin + b / 50) for a, b in zip(edges[::2], edges[1::2])]
 
 
+def decoded(path, name):
+    """A sound file as a recording that Heard can read."""
+    raw = f"/tmp/{name}.raw"
+    subprocess.run(["ffmpeg", "-nostdin", "-v", "error", "-y", "-i", path, "-f", "f32le", "-ar", str(RATE), "-ac", "2", raw],
+                   check=True, timeout=30)
+    return raw
+
+
 class Station:
     """A real Icecast server, on the loopback of this private world."""
 

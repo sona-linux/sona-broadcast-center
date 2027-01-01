@@ -97,6 +97,19 @@ class Stations(unittest.TestCase):
                 self.assertIn("Radio" if what not in ("lost", "still") or still else "air", words.note(n)[1])
 
 
+class Recording(unittest.TestCase):
+    def test_what_is_said(self):
+        n = {"what": "recorded", "file": "/home/a/Music/Sona Broadcasts/Show 2026-12-26 20-05.mp3", "seconds": 3900}
+        self.assertEqual(words.note(n)[1], "Recorded 1 hour 5 minutes. It is called Show 2026-12-26 20-05, in the folder "
+                         "Sona Broadcasts.")
+        self.assertEqual(words.note({"what": "record-failed", "why": "record-folder"})[1],
+                         "It is NOT recorded. " + words.WHY["record-folder"])
+        self.assertIn("any more. The disk is full. What was recorded until then is in Show",
+                      words.note(dict(n, what="record-failed", why="disk-full"))[1])
+        self.assertEqual(words.note({"what": "recording", "file": "/a/b.mp3"})[1], "Recording.")
+        self.assertIn("missing", words.note({"what": "record-gaps", "file": "/a/b.mp3"})[1])
+
+
 class Pasting(unittest.TestCase):
     def test_addresses(self):
         path = "/tmp/Café & 100% #1?.mp3"

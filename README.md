@@ -38,6 +38,18 @@ The passwords are kept in a file that only you can read,
 `~/.config/sona-broadcast/station-password.json`. To see one, change the station
 and check "Show the password".
 
+## Recording
+
+Control+R records the show, and the same key ends the recording. The file has
+what listeners hear: the music, the jingles and your voice, never your screen
+reader or what you listen to ahead. You need not be on the air for it.
+
+Recordings go into the folder Sona Broadcasts in your music folder, named after
+the day and the time. The settings (Control+Comma) can choose another folder,
+MP3 or FLAC, and that every show is recorded by itself while you are on the air.
+A recording is never written over, and it can be played also when the computer
+lost its power in the middle.
+
 ## Songs from the file manager
 
 Select songs, folders or playlists in the file manager, press Control+C, go to
