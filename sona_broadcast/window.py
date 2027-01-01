@@ -326,7 +326,9 @@ class Window(Gtk.ApplicationWindow):
         was, self.air = self.air, a
         if was.get("jingles") != a["jingles"]:
             self.show_jingles()
-        self.rename("talk", "Done tal_king" if a["microphone"] and not a.get("line") else "Tal_k")
+        media = a.get("media_center")
+        self.rename("talk", "Done tal_king" if a["microphone"] and not a.get("line") and not media else "Tal_k")
+        self.rename("media_center", keys.MEDIA_OFF if media else keys.MEDIA_ON)
         self.show_now()
 
     def show_jingles(self):
@@ -372,6 +374,8 @@ class Window(Gtk.ApplicationWindow):
         if song:
             left = self.air.get("left")
             out.append(f"Playing: {words.name(song)}" + (f", {words.left(left)} left." if left is not None else "."))
+        elif self.air.get("media_center"):
+            out.append("Sona Media Center is in the show.")
         else:
             out.append("Nothing is playing.")
         out.append(f"Next: {words.name(following)}." if following else "Nothing follows.")
@@ -474,6 +478,30 @@ class Window(Gtk.ApplicationWindow):
             self.write("The microphone is open." if on else "The microphone is closed.")
         self.engine.ask("microphone", self.answered(done), on=on)
 
+    def act_media_center(self):
+        on = not self.air.get("media_center")
+        if on and not self.settings.get("media_told"):
+            if not dialogs.ask(
+                    self, "Put Sona Media Center on the air?",
+                    "Listeners will hear whatever it plays. Broadcast only what you have the right to broadcast. Pandora, "
+                    "Spotify, Apple Music and other services you pay for are for private listening: their rules forbid "
+                    "broadcasting them, and your station could lose its place for it. This is asked only once.",
+                    [(True, "_Put it on the air"), (False, "_Cancel")]):
+                return
+            self.engine.ask("set", settings={"media_told": True})
+
+        def done(_a):
+            if not on:
+                text = "Sona Media Center is off the air. It still plays for you."
+            elif self.stream["state"] == "on":
+                text = "Sona Media Center is on the air."
+            else:
+                text = "Sona Media Center is in the show. You are not on the air."
+            self.write(text)
+            if not self.air["microphone"]:      # Words would go over the voice. There were tones.
+                self.say(text)
+        self.engine.ask("media-center", self.answered(done), on=on)
+
     def act_talk(self):
         # Only tones, as for the microphone: words would go over the voice.
         self.engine.ask("talk", self.answered(lambda a: self.write(
@@ -482,7 +510,8 @@ class Window(Gtk.ApplicationWindow):
     def act_time_left(self):
         song = self.line(self.air.get("line"))
         if not song:
-            self.say("Nothing is playing.")
+            self.say("Sona Media Center is in the show. How long it plays is not known here."
+                     if self.air.get("media_center") else "Nothing is playing.")
         elif self.air.get("left") is None:
             self.say("This file does not say how long it is.")
         else:
@@ -831,7 +860,7 @@ class Window(Gtk.ApplicationWindow):
         dialogs.show_help(self)
 
     def act_close(self):
-        if self.ready and (self.air.get("line") or self.air["microphone"] or self.air["jingles"]
+        if self.ready and (self.air.get("line") or self.air["microphone"] or self.air["jingles"] or self.air.get("media_center")
                            or self.stream["state"] != "off"):
             what = dialogs.ask(self, "The show is still running", "It can go on without this window. Open Sona Broadcast "
                                "Center again to come back to it. The microphone is closed in any case.",

@@ -564,14 +564,19 @@ func (s *Show) streamSaid(x *Stream, state, why string) {
 	}
 }
 
-// titleNow sends the title of the song that plays.
+// titleNow sends the title of what plays.
 func (s *Show) titleNow() {
 	n := s.titles.Add(1)
-	if s.cur == nil {
+	if s.cur == nil && !s.mediaOn {
 		return
 	}
-	t := s.cur.line.Track
 	for _, x := range s.streams {
+		// What Sona Media Center plays is not known here. The name of the
+		// station is better than that of the song before.
+		t := Track{Title: x.name}
+		if s.cur != nil {
+			t = s.cur.line.Track
+		}
 		if x.state == "on" && formats[x.station.Format].titles {
 			s.aside(func() { x.sendTitle(t, func() bool { return s.titles.Load() == n }) })
 		}

@@ -22,6 +22,7 @@ type Settings struct {
 	Jingles     map[string]string `json:"jingles"`           // "1" to "24", and the file
 	Stations    []Station         `json:"stations"`          // where the show is sent; the passwords are in a file of their own
 	OldStation  *Station          `json:"station,omitempty"` // of version 0.1.0, which knew only one
+	MediaTold   bool              `json:"media_told"`        // it was said what of Sona Media Center may be broadcast
 	AllButtons  bool              `json:"all_buttons"`       // the window shows a button for everything
 }
 

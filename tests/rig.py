@@ -121,6 +121,17 @@ class Sound:
     def unplug(self, name):
         out("pactl", "unload-module", self.modules.pop(name))
 
+    def media_center(self):
+        """The output Sona Media Center makes while it is open, as it makes it."""
+        p = start("pw-loopback", "-n", "sona-media-center", "--channels", "2", "--capture-props",
+                  '{ media.class=Audio/Sink node.name=sona-media-center node.description="Sona Media Center" '
+                  'audio.position=[ FL FR ] }', "--playback-props",
+                  '{ node.name=sona-media-center.playback node.description="Sona Media Center" media.role=Music '
+                  'audio.position=[ FL FR ] }', log="media.log")
+        if not wait_for(lambda: "\tsona-media-center\t" in out("pactl", "list", "short", "sinks")):
+            raise SystemExit("The output of Sona Media Center is not there.")
+        return p
+
     def record(self, name):
         """Records an output from now on, into /tmp/NAME.raw."""
         path = f"/tmp/{name}.raw"

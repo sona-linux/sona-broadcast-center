@@ -4,9 +4,8 @@ the real file manager (Caja).
     tests/private.sh python3 tests/window_test.py PROGRAM PART
 
 The parts can run at the same time: show, paste, jingles, crash, station,
-breaks. What the
-window gives the screen reader to say is in a log; what is true is asked from
-the engine, as a second window would."""
+breaks, media. What the window gives the screen reader to say is in a log; what
+is true is asked from the engine, as a second window would."""
 
 import os
 import signal
@@ -158,6 +157,35 @@ def show(program):
     d.key("Escape", wait=0.5)
     d.key("ctrl+q", wait=1)
     check(not d.windows("Sona Broadcast"), "Control+Q closes the window when nothing is playing")
+
+
+def media(program):
+    """Sona Media Center on the air, with the key."""
+    s, d, _p, e = begin(program)
+    e.ask("add", paths=[song("one.flac", 400, 60, title="one", artist="A")])
+    title = "Put Sona Media Center on the air"
+    d.key("ctrl+shift+m", wait=1)
+    check(d.windows(title), "the first time it is asked")
+    d.key("Escape", wait=0.5)
+    check(not e.ask("hello")["air"]["media_center"], "Escape leaves everything as it was")
+    d.key("ctrl+shift+m", wait=1)
+    d.key("Return", wait=0.5)
+    d.hears("Sona Media Center is not open.")
+    s.media_center()
+    d.key("ctrl+shift+m", wait=1)
+    check(not d.windows(title), "it is asked only once")
+    d.hears("Sona Media Center is in the show. You are not on the air.")
+    check(e.ask("hello")["air"]["media_center"], "Control+Shift+M puts it on the air")
+    d.key("ctrl+i")
+    d.hears("You are not on the air. Sona Media Center is in the show.")
+    d.key("ctrl+shift+m", wait=0.8)
+    d.hears("Sona Media Center is off the air.")
+    d.key("ctrl+shift+m", wait=0.8)
+    d.key("space", wait=0.8)
+    d.hears("one, A, 1:00")
+    check(not e.ask("hello")["air"]["media_center"], "Space brings the song in its place")
+    d.key("ctrl+BackSpace", wait=0.5)
+    d.key("ctrl+q", wait=1)
 
 
 def folder(name, *files):
@@ -459,5 +487,5 @@ def engine_pid():
 
 if __name__ == "__main__":
     proved_private()
-    {"show": show, "paste": paste, "jingles": jingles, "crash": crash, "station": station, "breaks": breaks}[sys.argv[2]](os.path.realpath(sys.argv[1]))
+    {"show": show, "paste": paste, "jingles": jingles, "crash": crash, "station": station, "breaks": breaks, "media": media}[sys.argv[2]](os.path.realpath(sys.argv[1]))
     end()

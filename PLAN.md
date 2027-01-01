@@ -25,12 +25,14 @@ and when it works on Sona.
 
 Three mixes are made of the same sound, so nothing has to be kept out later:
 
-- the program: music, jingles, microphone. This is what goes on the air.
-- the monitor: what the person hears of it, without their own voice.
+- the program: music, jingles, microphone, Sona Media Center. This is what goes on the air.
+- the monitor: what the person hears of it, without their own voice, and without
+  Sona Media Center, which they hear from itself.
 - the cue: what only the person hears (listening ahead, warning tones).
 
 The screen reader is in none of them: the engine never takes sound from the
-computer's output.
+computer's output. From Sona Media Center it takes only that program's own sound
+(its output `sona-media-center`).
 
 ## The steps, each one pull request
 

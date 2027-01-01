@@ -25,6 +25,8 @@ const (
 	silentAfter  = 3 * time.Second // an open microphone that gives nothing for so long is told
 	silentBelow  = 0.0001
 	micRetryTime = 15 * time.Second
+	mediaFade    = 0.5             // seconds in which Sona Media Center comes up
+	mediaQuiet   = 8 * time.Second // silence from it on the air, before it is said
 )
 
 // Line is one line of the running order.
@@ -116,6 +118,10 @@ type Show struct {
 	micSince, micTold, micRetried time.Time
 	micQuiet                      bool // it was already said that only silence comes from it
 	micAgain                      bool // it stopped, and was opened once more
+
+	mediaOn                  bool // Sona Media Center is on the air, in the place of a song
+	mediaHeard, mediaRetried time.Time
+	mediaTold                bool // it was already said that it is silent
 
 	endTold    *Voice    // the song whose end was already announced
 	quietSince time.Time // since when nothing followed the last song
@@ -500,6 +506,7 @@ func (s *Show) play(l *Line) error {
 		s.mix.Fade(s.cur.voice, s.set.Fade)
 		s.cur.line.State = "played"
 	}
+	s.mediaOff(s.set.Fade) // The song takes its place.
 	s.mix.Add(v)
 	s.onAir(&Playing{line: l, voice: v})
 	return nil
@@ -551,6 +558,7 @@ func (s *Show) endSong() {
 		s.cur.line.State = "played"
 		s.cur = nil
 	}
+	s.mediaOff(s.set.Fade)
 	s.quietSince = time.Time{}
 	s.ordered()
 }
@@ -558,7 +566,7 @@ func (s *Show) endSong() {
 // talk is the one key for a whole talk break. The first time the music goes and
 // the microphone opens; the second time it closes and the next song starts.
 func (s *Show) talk() (talking bool, err error) {
-	if s.micOn && s.cur == nil {
+	if s.micOn && s.cur == nil && !s.mediaOn {
 		if err := s.setMic(false); err != nil {
 			return true, err
 		}
@@ -590,7 +598,7 @@ func (s *Show) takeBreak(l *Line) {
 // and that is said. When nothing plays and the person asks for the next one,
 // they are done talking: talk breaks are passed over then.
 func (s *Show) next(byHand bool) bool {
-	passing := byHand && s.cur == nil
+	passing := byHand && s.cur == nil && !s.mediaOn
 	for l := s.upNext(); l != nil; l = s.upNext() {
 		if l.isBreak() && passing {
 			l.State, l.At = "played", s.now()
@@ -629,8 +637,9 @@ func reason(err error) string {
 
 // stop takes everything but the microphone off the air.
 func (s *Show) stop(fade float64) bool {
-	was := s.cur != nil || len(s.ringing) > 0
+	was := s.cur != nil || len(s.ringing) > 0 || s.mediaOn
 	s.disarm()
+	s.mediaOff(fade)
 	s.mix.StopAir(fade)
 	if s.cur != nil {
 		s.cur.line.State = "played"
@@ -906,6 +915,69 @@ func (s *Show) watchMic(now time.Time) {
 	}
 }
 
+// ----- Sona Media Center -----
+
+// setMedia puts what Sona Media Center plays on the air in the place of a
+// song, or takes it off. The jingles and the microphone go with it as with one.
+func (s *Show) setMedia(on bool) error {
+	if !on {
+		if s.mediaOff(s.set.Fade) && !s.micOn && len(s.ringing) == 0 {
+			s.quietSince = s.now()
+		}
+		return nil
+	}
+	if s.mediaOn {
+		return nil
+	}
+	if err := s.mix.SetMedia(true, mediaFade); err != nil {
+		return err // Then the song stays.
+	}
+	s.endSong()
+	s.mediaOn, s.newAir = true, true
+	s.mediaHeard, s.mediaRetried, s.mediaTold = s.now(), time.Time{}, false
+	s.titleNow()
+	return nil
+}
+
+func (s *Show) mediaOff(fade float64) bool {
+	if !s.mediaOn {
+		return false
+	}
+	s.mix.SetMedia(false, fade)
+	s.mediaOn, s.newAir = false, true
+	return true
+}
+
+// watchMedia notices when Sona Media Center is closed while it is on the air,
+// and when nothing is to be heard from it.
+func (s *Show) watchMedia(now time.Time) {
+	if !s.mediaOn {
+		return
+	}
+	gone, peak := s.mix.MediaState()
+	if gone {
+		if s.mediaRetried.IsZero() || now.Sub(s.mediaRetried) > micRetryTime {
+			s.mediaRetried = now
+			if s.mix.SetMedia(true, mediaFade) == nil {
+				return
+			}
+		}
+		s.mediaOff(0)
+		s.tell(Note{What: "media-lost", Next: s.nextTrack(), Urgent: true})
+		return
+	}
+	if peak > silentBelow {
+		s.mediaTold = false
+	}
+	// While the person or a jingle is heard, it may well be paused.
+	if peak > silentBelow || s.micOn || len(s.ringing) > 0 {
+		s.mediaHeard = now
+	} else if !s.mediaTold && now.Sub(s.mediaHeard) > mediaQuiet {
+		s.mediaTold = true
+		s.tell(Note{What: "media-silent", Urgent: true})
+	}
+}
+
 // ----- the outputs -----
 
 // retry brings back an output whose device went away: after one second, then
@@ -974,6 +1046,7 @@ func (s *Show) tick() {
 	now := s.now()
 	s.arm()
 	s.watchMic(now)
+	s.watchMedia(now)
 	s.watchOutputs(now)
 	s.watchStream(now)
 	s.warn(now)
@@ -992,7 +1065,7 @@ func (s *Show) tick() {
 	if s.keep && now.Sub(s.kept) > time.Second {
 		s.save()
 	}
-	idle := s.cur == nil && len(s.ringing) == 0 && !s.micOn && len(s.streams) == 0
+	idle := s.cur == nil && len(s.ringing) == 0 && !s.micOn && !s.mediaOn && len(s.streams) == 0
 	if len(s.windows) == 0 && idle && now.Sub(s.aloneSince) > aloneFor {
 		s.over = true
 	}
