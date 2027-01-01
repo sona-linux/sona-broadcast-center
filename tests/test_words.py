@@ -1,5 +1,6 @@
 """The words, the keys and what can be pasted, without a window or a sound."""
 
+import datetime
 import os
 import sys
 import tempfile
@@ -108,6 +109,51 @@ class Recording(unittest.TestCase):
                       words.note(dict(n, what="record-failed", why="disk-full"))[1])
         self.assertEqual(words.note({"what": "recording", "file": "/a/b.mp3"})[1], "Recording.")
         self.assertIn("missing", words.note({"what": "record-gaps", "file": "/a/b.mp3"})[1])
+
+
+class Schedule(unittest.TestCase):
+    ENTRY = {"id": 1, "on": True, "name": "Morning", "minute": 390, "days": [0, 2, 4], "paths": ["/a", "/b"],
+             "take": "songs", "count": 10, "mix": True, "start": "after"}
+
+    def test_times_that_are_typed(self):
+        for typed, wanted in (("6:30 PM", 1110), ("6:30pm", 1110), ("6 p.m.", 1080), ("12 AM", 0), ("12:05 pm", 725),
+                              ("18:30", 1110), ("1830", 1110), ("6", 360), ("06.15", 375), ("noon", 720), ("Midnight", 0),
+                              ("", None), ("25:00", None), ("6:75", None), ("13 PM", None), ("0 am", None), ("soon", None)):
+            self.assertEqual(words.minute_of(typed), wanted, typed)
+        for n in range(0, 1440, 7):
+            self.assertEqual(words.minute_of(words.minute(n)), n)
+
+    def test_days(self):
+        self.assertEqual([words.days(d) for d in (list(range(7)), [0, 1, 2, 3, 4], [5, 6], [6], [0, 2, 4])],
+                         ["every day", "Monday to Friday", "Saturday and Sunday", "every Sunday",
+                          "every Monday, Wednesday and Friday"])
+
+    def test_a_line(self):
+        self.assertEqual(words.entry(self.ENTRY), f"{words.minute(390)}, every Monday, Wednesday and Friday: Morning, "
+                         "10 songs each time, mixed, after the song that is playing")
+        self.assertTrue(words.entry(dict(self.ENTRY, on=False, take="one")).startswith("Off: "))
+
+    def test_what_is_next(self):
+        friday = datetime.datetime(2027, 1, 1, 6, 30)
+        late = dict(self.ENTRY, name="Late", minute=1380)
+        six = words.minute(390)
+        for now, some, wanted in (
+                (friday, [self.ENTRY, late], f"Next: Late, today at {words.minute(1380)}."),
+                (friday, [self.ENTRY], f"Next: Morning, on Monday at {six}."),
+                (friday.replace(hour=5), [self.ENTRY], f"Next: Morning, today at {six}."),
+                (friday, [dict(self.ENTRY, days=[4])], f"Next: Morning, next Friday at {six}."),
+                (friday, [dict(self.ENTRY, days=[5])], f"Next: Morning, tomorrow at {six}."),
+                (friday, [dict(self.ENTRY, on=False)], ""), (friday, [], "")):
+            self.assertEqual(words.next_entry(some, now), wanted)
+
+    def test_every_note_has_words(self):
+        n = {"what": "scheduled", "entry": "Morning", "count": 3, "seconds": 600}
+        self.assertEqual(words.note(n)[1], "From the schedule: Morning, 3 songs, 10 minutes.")
+        self.assertIn("Space starts it.", words.note(dict(n, why="waits"))[1])
+        self.assertIn("Morning", words.note(dict(n, what="schedule-empty"))[1])
+        self.assertIn("missed Morning", words.note(dict(n, what="schedule-missed", at="2027-01-01T06:30:00Z"))[1])
+        self.assertIn("schedule.json.unreadable-1", words.note({"what": "unreadable-schedule",
+                                                                "why": "/a/schedule.json.unreadable-1"})[1])
 
 
 class Pasting(unittest.TestCase):

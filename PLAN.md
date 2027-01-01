@@ -58,7 +58,9 @@ computer's output.
 7. The station runs by itself: groups of songs, a plan for each hour, rules,
    advertisements with dates, playlists for days ahead. The biggest step.
    Done when it makes a week of playlists that keep every rule, and plays on
-   after a restart in the middle.
+   after a restart in the middle. Begun: a schedule by the day of the week and the
+   time, with rotations (`engine/schedule.go`). Still to come: a plan for each hour,
+   rules, dates, playlists for days ahead, and starting by itself with the computer.
 8. Station retires: its settings are taken over, nothing of anyone's is
    deleted.
 

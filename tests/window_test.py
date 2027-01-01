@@ -4,7 +4,7 @@ the real file manager (Caja).
     tests/private.sh python3 tests/window_test.py PROGRAM PART
 
 The parts can run at the same time: show, paste, jingles, crash, station,
-breaks, record. What the
+breaks, record, schedule. What the
 window gives the screen reader to say is in a log; what is true is asked from
 the engine, as a second window would."""
 
@@ -482,6 +482,82 @@ def record(program):
     check(len(os.listdir("/tmp/home/Music/Elsewhere")) == 1, "and is in the folder that was chosen")
 
 
+def schedule(program):
+    """An entry made and changed with the keyboard, which then plays by itself
+    with no window."""
+    _s, d, p, e = begin(program)
+    d.hears("The running order is empty")
+    folder("Morning", ("a", 40), ("b", 40), ("c", 40))
+    now = lambda: e.ask("hello")["schedule"]     # noqa: E731
+    d.key("ctrl+shift+s", wait=0.8)
+    check(d.windows("Your schedule"), "Control+Shift+S opens the schedule")
+    d.key("ctrl+n", wait=0.8)
+    check(d.windows("New entry"), "Control+N asks for the first entry")
+    d.type("Wake up")
+    d.key("alt+t", "ctrl+a")
+    d.type("soon")
+    d.key("Return", wait=0.8)
+    check(d.windows("That is not a time"), "it says when a time is not one")
+    d.key("Return", wait=0.5)
+    d.key("ctrl+a")
+    d.type("3:15 am")
+    d.key("Return", wait=0.8)
+    check(d.windows("There is nothing to play"), "and when there is nothing in it")
+    d.key("Return", wait=0.5)
+    d.key("alt+f", wait=1.2)
+    d.type("/tmp/Morning")
+    d.key("Return", wait=1)
+    d.key("alt+d", "Down", "alt+e", "Down", "Down", "alt+h", "ctrl+a")     # Monday to Friday; some songs
+    d.type("2")
+    d.key("alt+s")
+    d.hears("Added. Next: Wake up, ")
+    got = now()
+    check(len(got) == 1 and (got[0]["name"], got[0]["minute"], got[0]["days"], got[0]["paths"], got[0]["take"],
+                             got[0]["count"]) == ("Wake up", 195, [0, 1, 2, 3, 4], ["/tmp/Morning"], "songs", 2),
+          "the entry is as it was typed", got)
+    # The keyboard is on the new line.
+    d.key("space")
+    d.hears("Wake up is switched off.")
+    check(not now()[0]["on"], "Space switches it off")
+    d.key("space")
+    d.hears("Wake up is switched on.")
+    # Another time: the next minute that is far enough away, every day.
+    soon = time.localtime(time.time() + 75)
+    d.key("Return", wait=0.8)
+    check(d.windows("Change Wake up"), "Enter changes it")
+    d.key("alt+t", "ctrl+a")
+    d.type(time.strftime("%H:%M", soon))
+    d.key("alt+d", "Up", "alt+s")
+    d.hears("Saved. Next: Wake up, ")
+    got = now()
+    check(got[0]["minute"] == soon.tm_hour * 60 + soon.tm_min and len(got[0]["days"]) == 7 and got[0]["count"] == 2,
+          "only the time and the days are others", got)
+    d.key("Escape", wait=0.5)
+    d.key("ctrl+q", wait=0.8)
+    check(d.windows("The schedule is switched on"), "it asks before it closes")
+    d.key("Return")
+    check(wait_for(lambda: p.poll() is not None, 5), "the window closes")
+    playing = wait_for(lambda: e.ask("hello")["air"].get("line"), 80, 0.3)
+    began = time.localtime()
+    check(playing and (began.tm_hour, began.tm_min) == (soon.tm_hour, soon.tm_min), "it plays at its time, with no window",
+          (playing, began))
+    check(titles(e) == "a b", "two songs came", titles(e))
+    start(program, log="window.log")
+    d.front("Sona Broadcast Center")
+    d.hears("Playing: a")
+    d.key("ctrl+z")
+    d.hears("What the schedule added is taken out.")
+    d.key("ctrl+shift+s", wait=0.8)
+    d.key("Delete", wait=0.8)
+    check(d.windows("Remove Wake up"), "Delete asks first")
+    d.key("alt+k", "Escape", wait=0.5)
+    d.key("ctrl+q", wait=0.8)
+    pid = engine_pid()
+    d.key("alt+t", wait=1)
+    check(wait_for(lambda: not os.path.exists(f"/proc/{pid}/cmdline") or not open(f"/proc/{pid}/cmdline").read(), 5),
+          "the schedule can be stopped with the window")
+
+
 def engine_pid():
     for n in os.listdir("/proc"):
         if n.isdigit():
@@ -497,5 +573,5 @@ def engine_pid():
 if __name__ == "__main__":
     proved_private()
     {"show": show, "paste": paste, "jingles": jingles, "crash": crash, "station": station, "breaks": breaks,
-     "record": record}[sys.argv[2]](os.path.realpath(sys.argv[1]))
+     "record": record, "schedule": schedule}[sys.argv[2]](os.path.realpath(sys.argv[1]))
     end()

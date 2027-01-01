@@ -50,6 +50,33 @@ MP3 or FLAC, and that every show is recorded by itself while you are on the air.
 A recording is never written over, and it can be played also when the computer
 lost its power in the middle.
 
+## The schedule
+
+Control+Shift+S opens the schedule: songs, folders and playlists that play by
+themselves, every day or on the days of the week you choose. Control+N adds an
+entry, Enter changes its time and everything else, Space switches it on or off,
+and Delete removes it.
+
+Each time, an entry can play:
+
+- everything in it;
+- one of its playlists, folders or songs, the next one each time;
+- some songs, as many as you say, going on where it stopped the last time.
+
+The songs can be mixed. With some songs each time, every song then comes once
+before any comes again. At most 500 songs come at one time; the rest follow the
+next time.
+
+An entry begins when the song that is playing ends, or at once, or at the end of
+the running order. Nobody is talked over: while your microphone is open, what
+waits for a song waits for you too, and Space starts it. The same is true when
+Automatic is off. "At once" always means at once. Control+Z takes out again what
+the schedule added. Talk breaks inside a playlist are left out.
+
+The schedule goes on when the window is closed. After the computer was
+restarted, open the program once. It plays the songs, and it does not go on air
+by itself.
+
 ## Songs from the file manager
 
 Select songs, folders or playlists in the file manager, press Control+C, go to

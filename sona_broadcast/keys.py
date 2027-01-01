@@ -86,6 +86,8 @@ ACTIONS = [
     # The rest
     Action("station", "_Your stations", ["Control+Shift+B"], "", "rest",
            "The list of stations your show can go to: add, change and remove them, and choose which ones are used."),
+    Action("schedule", "Sche_dule", ["Control+Shift+S"], "", "rest",
+           "Songs, folders and playlists that play by themselves, every day or on some days, at the time you choose."),
     Action("settings", "S_ettings", ["Control+Comma"], "", "rest",
            "The headphones, the microphone, how songs follow each other, and what is said."),
     Action("all_buttons", "Show all _buttons", ["Control+Shift+K"], "", "rest",
@@ -102,11 +104,11 @@ MENUS = [("_Show", "show"), ("S_ong", "song"), ("_Running order", "order"), ("_J
 
 # The buttons that are there until somebody asks for all of them.
 SIMPLE = {"broadcast", "record", "talk", "talk_break", "next", "stop", "microphone", "play", "remove", "add", "paste", "jingle", "choose_jingle",
-          "settings", "station", "all_buttons", "help", "close"}
+          "settings", "station", "schedule", "all_buttons", "help", "close"}
 
 # Keys that do not repeat while they are held down.
 ONCE = {"broadcast", "record", "talk", "station", "all_buttons", "next", "stop", "stop_now", "automatic", "microphone", "play", "play_now", "jingle", "listen", "listen_end",
-        "clear", "copy", "pick_up", "paste", "talk_break", "undo", "choose_jingle", "to_key", "close", "help", "settings"}
+        "clear", "copy", "pick_up", "paste", "talk_break", "undo", "choose_jingle", "to_key", "close", "help", "settings", "schedule"}
 
 NAMES = {"space": "Space", "MenuKB": "Menu", "Return": "Enter", "KP_Enter": "Enter", "ISO_Enter": "Enter", "comma": "Comma",
          "KP_Delete": "Delete", "KP_Up": "Up", "KP_Down": "Down", "KP_Left": "Left",
@@ -170,6 +172,14 @@ Control+R records your show, and ends the recording. In the file is what listene
 your voice, never your screen reader. The recordings go into the folder Sona Broadcasts in your music folder. The \
 settings can choose another folder, another kind of file, and that every show is recorded by itself while you are on \
 the air.
+
+Control+Shift+S opens your schedule: songs, folders and playlists that play by themselves, every day or on the days you \
+choose. Control+N adds an entry, Enter changes its time and everything else, Space switches it on and off, and Delete \
+removes it. An entry can play everything, or one of its playlists or folders in turn, or some songs each time, going on \
+where it stopped the last time. It can wait for the song that is playing, start at once, or go to the end of the \
+running order. While your microphone is open, what waits for a song waits for you too, and Space starts it. The schedule \
+goes on when this window is closed. After the computer was restarted, open this program once. The schedule plays the \
+songs; it does not connect you to your station.
 
 Two short beeps mean that the song ends in 10 seconds. Only you hear them. In the settings you can make that up to 2 \
 minutes, or switch it off.

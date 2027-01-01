@@ -35,6 +35,7 @@ type Line struct {
 	State   string    `json:"state,omitempty"` // "", "air" or "played"
 	At      time.Time `json:"at,omitzero"`     // when it last went on the air
 	Missing bool      `json:"missing,omitempty"`
+	due     time.Time // when the schedule wanted it
 }
 
 // Playing is a line and the voice that plays it.
@@ -75,6 +76,9 @@ type Note struct {
 	Output  string    `json:"output,omitempty"`
 	Station string    `json:"station,omitempty"`
 	File    string    `json:"file,omitempty"`
+	Entry   string    `json:"entry,omitempty"` // the name of a line of the schedule
+	Count   int       `json:"count,omitempty"`
+	At      time.Time `json:"at,omitzero"`
 	Still   bool      `json:"still,omitempty"` // another station has the show
 	Why     string    `json:"why,omitempty"`
 }
@@ -89,7 +93,7 @@ type before struct {
 // Show owns everything about the show. All of it runs on one loop (Run), so
 // nothing here needs a lock.
 type Show struct {
-	settingsFile, keptFile, passwordFile string
+	settingsFile, keptFile, passwordFile, scheduleFile string
 
 	set   Settings
 	mix   *Mixer
@@ -132,6 +136,10 @@ type Show struct {
 	recorder  *Recorder      // while a recording runs
 	finishing sync.WaitGroup // recordings whose end is being written
 
+	schedule     []*Entry  // by the time of the day
+	scheduleSeen time.Time // until when it was looked at
+	newSchedule  bool
+
 	notes                                []Note
 	windows                              map[*client]bool
 	aloneSince                           time.Time
@@ -146,6 +154,7 @@ func NewShow(mix *Mixer, settingsFile, keptFile string) *Show {
 	return &Show{
 		settingsFile: settingsFile, keptFile: keptFile,
 		passwordFile: filepath.Join(filepath.Dir(settingsFile), "station-password.json"),
+		scheduleFile: filepath.Join(filepath.Dir(settingsFile), "schedule.json"),
 		set:          defaults(), mix: mix, now: time.Now, automatic: true,
 		post: make(chan func(), 64), aside: func(work func()) { go work() },
 		jingles: map[int]*Jingle{}, ringing: map[int]*Voice{},
@@ -181,6 +190,7 @@ func (s *Show) Load() {
 		s.set = defaults()
 	}
 	s.takeOldStation(kept.Password)
+	s.loadSchedule()
 	s.set.tidy()
 	for _, l := range s.lines {
 		l.ID = s.newID()
@@ -984,6 +994,7 @@ func (s *Show) tick() {
 	s.watchOutputs(now)
 	s.watchStream(now)
 	s.watchRecorder()
+	s.watchSchedule(now)
 	s.warn(now)
 	if l := s.upNext(); l != s.nextSeen {
 		s.nextSeen = l
@@ -1000,7 +1011,7 @@ func (s *Show) tick() {
 	if s.keep && now.Sub(s.kept) > time.Second {
 		s.save()
 	}
-	idle := s.cur == nil && len(s.ringing) == 0 && !s.micOn && len(s.streams) == 0 && s.recorder == nil
+	idle := s.cur == nil && len(s.ringing) == 0 && !s.micOn && len(s.streams) == 0 && s.recorder == nil && !s.scheduled()
 	if len(s.windows) == 0 && idle && now.Sub(s.aloneSince) > aloneFor {
 		s.over = true
 	}
