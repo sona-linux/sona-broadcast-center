@@ -83,9 +83,10 @@ func TestKindsOfRecordings(t *testing.T) {
 		r.play(2)
 		r.must(request{Do: "record"})
 	}
-	files, _ := filepath.Glob(filepath.Join(dir, "*"))
-	if len(files) != len(recordings) {
-		t.Fatal(files)
+	files, _ := filepath.Glob(filepath.Join(dir, "*[3c]")) // .mp3 and .flac
+	sheets, _ := filepath.Glob(filepath.Join(dir, "*.cue"))
+	if len(files) != len(recordings) || len(sheets) != len(recordings) {
+		t.Fatal(files, sheets)
 	}
 	for _, f := range files {
 		if p, err := Probe(f); err != nil || p.Length < 1.95 || p.Length > 2.1 {

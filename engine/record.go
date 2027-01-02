@@ -57,6 +57,9 @@ type Recorder struct {
 	err    error         // why it failed; to be read after done
 	blocks int64         // what was written; to be read after done
 	gaps   bool          // it was said that sound is missing
+
+	cue       CueSheet
+	cueFailed bool
 }
 
 // musicFolder is the person's own music folder, whatever it is called in their
@@ -95,6 +98,9 @@ func newFile(dir, name, ending string) (string, error) {
 		if n > 1 {
 			path = filepath.Join(dir, fmt.Sprintf("%s (%d)%s", name, n, ending))
 		}
+		if _, err := os.Lstat(cueOf(path)); err == nil {
+			continue // Another recording has its cue sheet there.
+		}
 		f, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o644)
 		if errors.Is(err, os.ErrExist) {
 			continue
@@ -119,6 +125,8 @@ func startRecorder(mix *Mixer, dir, kind string, now time.Time) (*Recorder, erro
 	}
 	args := append([]string{"-nostdin", "-v", "error", "-y", "-f", "f32le", "-ar", strconv.Itoa(Rate),
 		"-ac", strconv.Itoa(Channels), "-i", "pipe:0"}, as.args...)
+	id := newNumber()
+	args = append(args, "-metadata", tagNumber+"="+id)
 	cmd := exec.Command("ffmpeg", append(args, "-flush_packets", "1", "file:"+path)...)
 	// Not withParent: when we end by force, its input ends, and it still
 	// writes the end of the file.
@@ -133,7 +141,7 @@ func startRecorder(mix *Mixer, dir, kind string, now time.Time) (*Recorder, erro
 		return nil, errRecorder
 	}
 	r := &Recorder{path: path, cmd: cmd, sink: mix.addSink(recordHolds), began: now,
-		stop: make(chan struct{}), done: make(chan struct{})}
+		stop: make(chan struct{}), done: make(chan struct{}), cue: CueSheet{ID: id, File: filepath.Base(path)}}
 	go func() {
 		<-r.stop
 		select {
@@ -213,6 +221,7 @@ func (s *Show) record(byAir bool) error {
 	r.byAir = byAir
 	s.recorder, s.newAir = r, true
 	s.tell(Note{What: "recording", File: r.path})
+	s.beginCue(r)
 	return nil
 }
 
@@ -236,6 +245,9 @@ func (s *Show) recordStop() error {
 
 func (s *Show) recorded(r *Recorder) {
 	n := Note{What: "recorded", File: r.path, Seconds: float64(r.blocks) * BlockFrames / Rate}
+	if !r.cueFailed {
+		n.Count = len(r.cue.Marks)
+	}
 	if r.err != nil {
 		n.What, n.Why, n.Urgent = "record-failed", reason(r.err), true
 	}

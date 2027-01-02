@@ -108,11 +108,11 @@ func (e *Entry) due(after, until time.Time) (at time.Time, is bool) {
 
 // inside gives what is in a path. Talk breaks are left out: nobody may be there
 // to end them.
-func inside(path string) []string {
+func (l Library) inside(path string) []string {
 	if !isPlaylist(path) {
 		return expand([]string{path})
 	}
-	tracks, _ := ReadPlaylist(path)
+	tracks, _ := l.playlist(path)
 	var all []string
 	for _, t := range tracks {
 		if !t.isBreak() {
@@ -124,21 +124,21 @@ func inside(path string) []string {
 
 // choose takes what comes this time, and moves the rotation on. It reads the
 // disk, so it works on a copy of the entry, beside the loop.
-func (e *Entry) choose() []*Line {
+func (e *Entry) choose(l Library) []*Line {
 	paths, take, count := e.Paths, e.Take, e.Count
 	if take == takeOne {
 		// The next one that has something in it.
 		at := slices.Index(paths, e.Turn) + 1
 		for n := range len(e.Paths) {
 			e.Turn = e.Paths[(at+n)%len(e.Paths)]
-			if paths = []string{e.Turn}; len(inside(e.Turn)) > 0 {
+			if paths = []string{e.Turn}; len(l.inside(e.Turn)) > 0 {
 				break
 			}
 		}
 	}
 	var songs []string
 	for _, p := range paths {
-		songs = append(songs, inside(p)...)
+		songs = append(songs, l.inside(p)...)
 	}
 	if take != takeSongs {
 		if len(songs) <= scheduleMost {
@@ -263,10 +263,11 @@ func (s *Show) watchSchedule(now time.Time) {
 		copies[i] = *x.e
 		copies[i].Played = slices.Clone(x.e.Played)
 	}
+	l := s.library()
 	s.later(func() func() {
 		lines := make([][]*Line, len(copies))
 		for i := range copies {
-			lines[i] = copies[i].choose()
+			lines[i] = copies[i].choose(l)
 		}
 		return func() {
 			for i := range copies {

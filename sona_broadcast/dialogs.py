@@ -18,6 +18,7 @@ from .widgets import List, scrolled  # noqa: E402
 
 SOUNDS = ("mp3", "mp2", "flac", "ogg", "oga", "opus", "wav", "m4a", "m4b", "aac", "wma", "ape", "wv", "aiff", "aif")
 PLAYLISTS = ("m3u8", "m3u")
+SHEETS = ("cue",)        # of recordings
 
 
 def ask(window, title, text, answers, kind=Gtk.MessageType.QUESTION):
@@ -41,7 +42,7 @@ def _music():
     return GLib.get_user_special_dir(GLib.UserDirectory.DIRECTORY_MUSIC) or os.path.expanduser("~")
 
 
-def files(window, title, last, kinds=SOUNDS + PLAYLISTS, folder=False, several=True, button="_Add"):
+def files(window, title, last, kinds=SOUNDS + PLAYLISTS + SHEETS, folder=False, several=True, button="_Add"):
     """Lets the person choose files, or folders. last is where they were before."""
     box = Gtk.FileChooserDialog(
         title=title, transient_for=window, modal=True, select_multiple=several,
@@ -426,7 +427,7 @@ class Schedule(Lines):
 def _source(path):
     """A song, folder or playlist in the list of an entry."""
     kind = "folder" if os.path.isdir(path) else "playlist" if path.lower().endswith(
-        tuple("." + p for p in PLAYLISTS)) else "song"
+        tuple("." + p for p in PLAYLISTS)) else "cue sheet" if path.lower().endswith(".cue") else "song"
     name = os.path.basename(path) if kind == "folder" else os.path.splitext(os.path.basename(path))[0]
     return f"{'' if os.path.exists(path) else 'Missing: '}{name}, {kind} in {os.path.basename(os.path.dirname(path)) or '/'}"
 

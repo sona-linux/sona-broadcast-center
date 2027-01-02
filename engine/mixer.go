@@ -63,6 +63,7 @@ type Mixer struct {
 
 	air, cue, tmp, monitor, program []float32
 	queue                           []slot
+	made                            int64 // frames, since the beginning
 
 	// patient makes the mixer wait for a file that is read too slowly, where
 	// it would play on without it. For tests, which mix faster than it plays.
@@ -158,7 +159,7 @@ func (m *Mixer) render() {
 	for i := 0; i < len(m.queue); i++ {
 		v, from := m.queue[i].v, m.queue[i].from
 		if !v.started {
-			v.started = true
+			v.started, v.startedAt = true, m.made+int64(from)
 			m.emit(EvStarted, v)
 		}
 		n, done := v.pull(m.tmp[:BlockSamples-from*Channels], m.patient)
@@ -255,6 +256,7 @@ func (m *Mixer) render() {
 			}
 		}
 	}
+	m.made += BlockFrames
 	if m.mic != nil && m.micGain == 0 && m.micTarget == 0 {
 		m.mic.Close()
 		m.mic = nil
@@ -350,6 +352,19 @@ func (m *Mixer) Disarm(cur, next *Voice) bool {
 	}
 	cur.next = nil
 	return true
+}
+
+// Now is the frame that is made next, and StartOf the one a voice began with.
+func (m *Mixer) Now() int64 {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.made
+}
+
+func (m *Mixer) StartOf(v *Voice) int64 {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return v.startedAt
 }
 
 // Fade takes a voice out within some seconds.

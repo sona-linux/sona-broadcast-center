@@ -387,9 +387,13 @@ class Window(Gtk.ApplicationWindow):
             out.append("It is being recorded.")
         if song:
             left = self.air.get("left")
-            out.append(f"Playing: {words.name(song)}" + (f", {words.left(left)} left." if left is not None else "."))
+            part = self.air.get("part")
+            out.append(f"Playing: {words.name(song)}" + (f", now {words.name(part)}" if part else "") + (f", {words.left(left)} left." if left is not None else "."))
         else:
             out.append("Nothing is playing.")
+        ahead = self.air.get("listening") or {}
+        if ahead.get("part"):
+            out.append(f"You are listening to {words.name(ahead['part'])}.")
         out.append(f"Next: {words.name(following)}." if following else "Nothing follows.")
         if not self.air["automatic"]:
             out.append("Automatic is off.")
@@ -762,7 +766,7 @@ class Window(Gtk.ApplicationWindow):
             self.bring(got, here)
 
     def act_open(self):
-        got = self.pick("Open a running order", kinds=dialogs.PLAYLISTS, several=False, button="_Open")
+        got = self.pick("Open a running order", kinds=dialogs.PLAYLISTS + dialogs.SHEETS, several=False, button="_Open")
         if not got:
             return
         replace = True

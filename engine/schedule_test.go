@@ -163,7 +163,7 @@ func TestRotation(t *testing.T) {
 	check := func(e Entry, want ...string) {
 		t.Helper()
 		for i, w := range want {
-			if got := names(e.choose()); got != w {
+			if got := names(e.choose(Library{})); got != w {
 				t.Errorf("time %d: %q, not %q", i+1, got, w)
 			}
 		}
@@ -177,9 +177,9 @@ func TestRotation(t *testing.T) {
 	os.WriteFile(filepath.Join(dir, "A", "b.wav"), []byte("nothing"), 0o644)
 	e := Entry{Paths: paths[:1], Take: takeSongs, Count: 2}
 	check(e, "a c")
-	e.choose()
+	e.choose(Library{})
 	songs(t, filepath.Join(dir, "A"), "cc")
-	if got := names(e.choose()); got != "cc d" {
+	if got := names(e.choose(Library{})); got != "cc d" {
 		t.Error(got)
 	}
 
@@ -189,14 +189,14 @@ func TestRotation(t *testing.T) {
 	for range 12 {
 		var round []string
 		for range 5 {
-			round = append(round, names(e.choose()))
+			round = append(round, names(e.choose(Library{})))
 		}
 		orders[strings.Join(round, " ")] = true
 		slices.Sort(round)
 		if len(slices.Compact(round)) != 5 {
 			t.Fatal(round)
 		}
-		e.choose() // the sixth
+		e.choose(Library{}) // the sixth
 	}
 	if len(orders) < 2 {
 		t.Error("nothing is mixed")

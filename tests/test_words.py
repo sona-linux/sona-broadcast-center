@@ -107,6 +107,10 @@ class Recording(unittest.TestCase):
                          "It is NOT recorded. " + words.WHY["record-folder"])
         self.assertIn("any more. The disk is full. What was recorded until then is in Show",
                       words.note(dict(n, what="record-failed", why="disk-full"))[1])
+        self.assertTrue(words.note(dict(n, count=12))[1].endswith("Sona Broadcasts. Its cue sheet has 12 titles."))
+        self.assertEqual(words.note({"what": "part", "track": SONG}), ("Now: One by A.", "One by A"))
+        for what in ("no-cue", "cue-failed"):
+            self.assertIn("cue sheet", words.note({"what": what, "track": SONG, "file": "/a/b.mp3"})[1])
         self.assertEqual(words.note({"what": "recording", "file": "/a/b.mp3"})[1], "Recording.")
         self.assertIn("missing", words.note({"what": "record-gaps", "file": "/a/b.mp3"})[1])
 

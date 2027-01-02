@@ -16,7 +16,7 @@ import (
 
 // Protocol goes up by one when the window and the engine would no longer
 // understand each other.
-const Protocol = 6
+const Protocol = 7
 
 // The window talks to the engine over a socket, one line of JSON for each
 // thing. It asks {"id": 1, "do": "next"} and is answered {"id": 1, "ok": true}
@@ -402,12 +402,18 @@ func (s *Show) micTones(open bool) {
 
 // add puts files, folders and playlists into the running order, after a line.
 func (s *Show) add(paths []string, after int64, answer func(reply)) {
+	lib := s.library()
 	s.later(func() func() {
 		var tracks []*Track
 		var bad []string
 		for _, p := range expand(paths) {
 			if isPlaylist(p) {
-				if in, err := ReadPlaylist(p); err == nil {
+				if in, err := lib.playlist(p); err == nil {
+					// A recording that was chosen together with its cue sheet
+					// comes once.
+					if strings.EqualFold(filepath.Ext(p), ".cue") && slices.Contains(paths, in[0].Path) {
+						continue
+					}
 					tracks = append(tracks, in...)
 					continue
 				}
@@ -433,8 +439,9 @@ func (s *Show) add(paths []string, after int64, answer func(reply)) {
 // open reads a running order that was saved. Songs that can't be found stay in
 // it, so that the person sees what is missing.
 func (s *Show) open(path string, after int64, replace bool, answer func(reply)) {
+	lib := s.library()
 	s.later(func() func() {
-		tracks, err := ReadPlaylist(path)
+		tracks, err := lib.playlist(path)
 		if err != nil {
 			return func() { answer(refused(reason(err))) }
 		}
@@ -573,6 +580,9 @@ func (s *Show) airNow() reply {
 	if s.cur != nil {
 		a["line"] = s.cur.line.ID
 		a["position"] = tenth(s.cur.voice.Position())
+		if m := s.cur.parts.mark(); m != nil {
+			a["part"] = m
+		}
 		if left, known := s.left(); known {
 			a["left"] = tenth(left)
 		}
@@ -584,8 +594,12 @@ func (s *Show) airNow() reply {
 	slices.Sort(keys)
 	a["jingles"] = keys
 	if s.listening != nil {
-		a["listening"] = reply{"line": s.listening.Line, "key": s.listening.Key,
+		listening := reply{"line": s.listening.Line, "key": s.listening.Key,
 			"position": tenth(s.listening.voice.Position()), "length": s.listening.Length}
+		if m := s.listening.parts.mark(); m != nil {
+			listening["part"] = m
+		}
+		a["listening"] = listening
 	}
 	return a
 }

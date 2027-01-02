@@ -43,6 +43,7 @@ type Playing struct {
 	line  *Line
 	voice *Voice
 	out   float64 // where its sound ends, in seconds; 0 while that is not known
+	parts Parts
 }
 
 // Listening is what the person hears ahead of the show, alone.
@@ -51,6 +52,7 @@ type Listening struct {
 	Line  int64 `json:"line,omitempty"`
 	Key   int   `json:"key,omitempty"`
 	voice *Voice
+	parts Parts
 }
 
 // Jingle is what is on one of the jingle keys.
@@ -545,6 +547,7 @@ func (s *Show) onAir(p *Playing) {
 	s.ordered()
 	s.tell(Note{What: "started", Track: &p.line.Track, Next: s.nextTrack()})
 	s.titleNow()
+	s.findParts(p.line.Track, func(marks []Mark) { p.parts.marks = marks })
 	path, length := p.line.Path, p.line.Length
 	if length == 0 {
 		return
@@ -586,6 +589,7 @@ func (s *Show) talk() (talking bool, err error) {
 		return false, err // Then the music stays.
 	}
 	s.endSong()
+	s.mark(talkTitle, "", s.mix.Now())
 	return true, nil
 }
 
@@ -593,6 +597,7 @@ func (s *Show) talk() (talking bool, err error) {
 // until they want it.
 func (s *Show) takeBreak(l *Line) {
 	s.endSong()
+	s.mark(talkTitle, "", s.mix.Now())
 	l.State, l.At = "played", s.now()
 	s.pos = s.index(l) + 1
 	s.quietSince = time.Time{}
@@ -745,6 +750,12 @@ func (s *Show) heard() {
 }
 
 func (s *Show) started(v *Voice) {
+	defer func() {
+		if s.cur != nil && s.cur.voice == v {
+			t := &s.cur.line.Track
+			s.mark(t.Title, t.Artist, s.mix.StartOf(v))
+		}
+	}()
 	if s.armed != nil && s.armed.voice == v {
 		p := s.armed
 		s.armed = nil
@@ -859,6 +870,14 @@ func (s *Show) listen(what Listening, from float64) error {
 	s.listenStop()
 	what.voice = v
 	s.listening = &what
+	if what.parts.marks == nil {
+		now := s.listening
+		s.findParts(now.Track, func(marks []Mark) {
+			if s.listening != nil && s.listening.Path == now.Path {
+				s.listening.parts.marks = marks
+			}
+		})
+	}
 	s.mix.Dim(s.set.HearOn == s.set.ListenOn)
 	s.mix.Add(v)
 	s.newAir = true
@@ -994,6 +1013,7 @@ func (s *Show) tick() {
 	s.watchOutputs(now)
 	s.watchStream(now)
 	s.watchRecorder()
+	s.watchParts()
 	s.watchSchedule(now)
 	s.warn(now)
 	if l := s.upNext(); l != s.nextSeen {

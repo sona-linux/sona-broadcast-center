@@ -270,7 +270,8 @@ def recorded(n):
         return "Recording."
     if what == "recorded":
         return (f"Recorded {length(n.get('seconds', 0))}. It is called {name}, in the folder "
-                f"{os.path.basename(os.path.dirname(n['file']))}.")
+                f"{os.path.basename(os.path.dirname(n['file']))}." + (
+                    f" Its cue sheet has {count(n['count'], 'title')}." if n.get("count") else ""))
     if what == "record-gaps":
         return "The disk is too slow. Some of the sound is missing in the recording."
     return f"It is NOT recorded{' any more' if name else ''}. {why(n.get('why'))}" + (
@@ -336,6 +337,12 @@ def note(n, automatic=True):
                  "stream-losing": f"The internet is too slow. Listeners of {at} are missing some of the sound."}[what],) * 2
     if what.startswith("record"):
         return (recorded(n),) * 2
+    if what == "part":
+        return f"Now: {song}.", song
+    if what == "no-cue":
+        return (f"The cue sheet of {song} was not found, so its songs are not named.",) * 2
+    if what == "cue-failed":
+        return ("The cue sheet of the recording could not be written. The recording itself goes on.",) * 2
     if what == "scheduled":
         words = f"From the schedule: {n['entry']}, {count(n['count'], 'song')}, {length(n.get('seconds', 0))}."
         return (words + (" Space starts it." if n.get("why") == "waits" else ""),) * 2

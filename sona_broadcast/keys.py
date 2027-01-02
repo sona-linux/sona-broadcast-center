@@ -172,6 +172,10 @@ Control+R records your show, and ends the recording. In the file is what listene
 your voice, never your screen reader. The recordings go into the folder Sona Broadcasts in your music folder. The \
 settings can choose another folder, another kind of file, and that every show is recorded by itself while you are on \
 the air.
+Each recording has a cue sheet beside it, a small file that ends in .cue and says which song began when. Add a recording \
+here as you add a song: while it plays, or while you listen to it ahead with Control+L, each title is said as its song \
+begins, and Control+I says which one it is. A recording and its cue sheet find each other also when you move one of them \
+inside your music folder or give it another name. You can also add or open the cue sheet itself.
 
 Control+Shift+S opens your schedule: songs, folders and playlists that play by themselves, every day or on the days you \
 choose. Control+N adds an entry, Enter changes its time and everything else, Space switches it on and off, and Delete \

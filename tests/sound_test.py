@@ -375,6 +375,8 @@ def record(program):
     check(len(h.when(VOICE)) == 1, "and the voice", h.when(VOICE))
     check(not h.when(READER, 0.002), "never the screen reader", h.when(READER, 0.002))
     check(not h.when(JINGLE, 0.002), "nor what the person listens to ahead", h.when(JINGLE, 0.002))
+    sheet = open(done["file"].replace(".flac", ".cue"), encoding="utf-8").read()
+    check('TITLE "one"' in sheet and "INDEX 01 00:00:00" in sheet, "its cue sheet names the song", sheet)
     for kind in ("mp3-192", "flac"):
         e.ask("set", settings={"record_as": kind})
         e.ask("record", on=True)
@@ -388,6 +390,7 @@ def record(program):
             e.process.poll()
             time.sleep(0.5)
         h = Heard(decoded(path, "crashed"), TONES)
+        check(os.path.exists(os.path.splitext(path)[0] + ".cue"), "and its cue sheet")
         check(h.length > 3, f"after a crash the {kind} recording is there", h.length)
         e.told.clear()
         e.start()

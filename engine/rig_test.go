@@ -11,6 +11,19 @@ import (
 	"time"
 )
 
+// The tests have a home folder of their own: nobody's music is looked through.
+func TestMain(m *testing.M) {
+	home, err := os.MkdirTemp("", "sbc-home-")
+	if err != nil {
+		panic(err)
+	}
+	os.Setenv("HOME", home)
+	os.Unsetenv("XDG_CONFIG_HOME")
+	code := m.Run()
+	os.RemoveAll(home)
+	os.Exit(code)
+}
+
 // rig runs a show with no sound card, much faster than it plays, and keeps all
 // three mixes. Its songs are not music: each is one steady level, so every
 // frame of a mix says exactly what was heard in it.

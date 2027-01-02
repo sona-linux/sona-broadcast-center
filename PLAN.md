@@ -49,7 +49,7 @@ computer's output.
    AzuraCast, and Shoutcast.
    Done when two test servers get the show, and get it again after a cut.
 4. Recording, with a cue sheet made by itself, and the play log. Recording
-   works. Still to come: the cue sheet and the play log.
+   and the cue sheet work. Still to come: the play log.
    Done when every song in the cue sheet starts where the recording has it.
 5. Callers from TeamTalk (Station has this).
    Done when a caller is on the air, and is not in what goes back to them.
@@ -84,6 +84,8 @@ station has the show; what plays is called "playing".
 
 Recording (`engine/record.go`) takes the same copy of the program as a station
 does. ffmpeg writes the file, and finishes it also when the engine is killed.
+The cue sheet (`engine/cue.go`) is written anew with each song. It and the sound
+file carry the same number, by which they find each other.
 
 Not everybody who runs a show is at home with computers. So the window shows
 only the most important buttons (SIMPLE in `sona_broadcast/keys.py`); the menus

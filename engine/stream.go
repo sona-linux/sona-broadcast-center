@@ -135,11 +135,13 @@ const (
 type sink struct {
 	blocks chan []byte
 	lost   atomic.Int64
+	from   int64 // the frame of the mixer that it begins with
 }
 
 func (m *Mixer) addSink(secs int) *sink {
 	k := &sink{blocks: make(chan []byte, secs*Rate/BlockFrames)}
 	m.mu.Lock()
+	k.from = m.made
 	m.sinks = append(m.sinks, k)
 	m.mu.Unlock()
 	return k
@@ -577,6 +579,9 @@ func (s *Show) titleNow() {
 		return
 	}
 	t := s.cur.line.Track
+	if m := s.cur.parts.mark(); m != nil {
+		t.Title, t.Artist = m.Title, m.Artist
+	}
 	for _, x := range s.streams {
 		if x.state == "on" && formats[x.station.Format].titles {
 			s.aside(func() { x.sendTitle(t, func() bool { return s.titles.Load() == n }) })

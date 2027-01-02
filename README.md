@@ -50,6 +50,16 @@ MP3 or FLAC, and that every show is recorded by itself while you are on the air.
 A recording is never written over, and it can be played also when the computer
 lost its power in the middle.
 
+Each recording has a cue sheet beside it, a small file that ends in .cue. It says
+which song began when, and other players can read it too. Add a recording to the
+running order as you add a song: each title is said as its song begins, also
+while you listen ahead with Control+L, and Control+I says which one is playing.
+On the air, the station gets these titles too.
+
+A recording and its cue sheet find each other again when you move one of them or
+give it another name. They are looked for beside each other, where they were
+recorded, and in your whole music folder. You can also add the cue sheet itself.
+
 ## The schedule
 
 Control+Shift+S opens the schedule: songs, folders and playlists that play by
