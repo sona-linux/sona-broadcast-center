@@ -41,6 +41,11 @@ type rig struct {
 
 func newRig(t *testing.T) *rig {
 	t.Parallel()
+	return rigIn(t)
+}
+
+func rigIn(t *testing.T) *rig {
+	t.Helper()
 	dir := t.TempDir()
 	r := &rig{t: t, voice: 0.05}
 	mix := NewMixer()
@@ -54,6 +59,7 @@ func newRig(t *testing.T) *rig {
 	r.s.now = func() time.Time { return start.Add(time.Duration(r.blocks) * BlockTime) }
 	r.s.aside = func(work func()) { work() }
 	r.s.aloneSince = start
+	r.s.playlistFolder, r.s.sayEvery = filepath.Join(dir, "playlists"), 0
 	here, _ := net.Pipe()
 	r.window = &client{conn: here, out: make(chan []byte, 100000)}
 	r.s.windows[r.window] = true

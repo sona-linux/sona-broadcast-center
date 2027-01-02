@@ -219,6 +219,10 @@ func ReadPlaylist(path string) ([]*Track, error) {
 
 // WritePlaylist writes an M3U playlist that other programs can read too.
 func WritePlaylist(path string, tracks []*Track) error {
+	return writeWhole(path, playlistText(tracks), 0o644)
+}
+
+func playlistText(tracks []*Track) []byte {
 	var b strings.Builder
 	b.WriteString("#EXTM3U\n")
 	for _, t := range tracks {
@@ -232,5 +236,5 @@ func WritePlaylist(path string, tracks []*Track) error {
 		}
 		fmt.Fprintf(&b, "#EXTINF:%d,%s\n%s\n", int(t.Length+0.5), strings.ReplaceAll(name, "\n", " "), t.Path)
 	}
-	return writeWhole(path, []byte(b.String()), 0o644)
+	return []byte(b.String())
 }

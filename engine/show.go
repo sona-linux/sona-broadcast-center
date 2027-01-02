@@ -35,6 +35,7 @@ type Line struct {
 	State   string    `json:"state,omitempty"` // "", "air" or "played"
 	At      time.Time `json:"at,omitzero"`     // when it last went on the air
 	Missing bool      `json:"missing,omitempty"`
+	Hour    bool      `json:"hour,omitempty"` // from the playlist of an hour: see hours.go
 	due     time.Time // when the schedule wanted it
 }
 
@@ -80,6 +81,7 @@ type Note struct {
 	File    string    `json:"file,omitempty"`
 	Entry   string    `json:"entry,omitempty"` // the name of a line of the schedule
 	Count   int       `json:"count,omitempty"`
+	Of      int       `json:"of,omitempty"`
 	At      time.Time `json:"at,omitzero"`
 	Still   bool      `json:"still,omitempty"` // another station has the show
 	Why     string    `json:"why,omitempty"`
@@ -142,6 +144,15 @@ type Show struct {
 	scheduleSeen time.Time // until when it was looked at
 	newSchedule  bool
 
+	playlistFolder string       // where the playlists of the hours are
+	making         bool         // playlists are being made
+	makeAgain      bool         // look whether there are others to make
+	makeNumber     atomic.Int64 // goes up when what is being made is not wanted any more
+	madeUntil      time.Time
+	lastHour       time.Time     // the last one that came into the running order
+	resume         bool          // go into the hour that is running
+	sayEvery       time.Duration // how often it is said how far it has come
+
 	notes                                []Note
 	windows                              map[*client]bool
 	aloneSince                           time.Time
@@ -155,9 +166,10 @@ type Show struct {
 func NewShow(mix *Mixer, settingsFile, keptFile string) *Show {
 	return &Show{
 		settingsFile: settingsFile, keptFile: keptFile,
-		passwordFile: filepath.Join(filepath.Dir(settingsFile), "station-password.json"),
-		scheduleFile: filepath.Join(filepath.Dir(settingsFile), "schedule.json"),
-		set:          defaults(), mix: mix, now: time.Now, automatic: true,
+		passwordFile:   filepath.Join(filepath.Dir(settingsFile), "station-password.json"),
+		scheduleFile:   filepath.Join(filepath.Dir(settingsFile), "schedule.json"),
+		playlistFolder: usualPlaylistFolder(), makeAgain: true, sayEvery: sayEvery,
+		set: defaults(), mix: mix, now: time.Now, automatic: true,
 		post: make(chan func(), 64), aside: func(work func()) { go work() },
 		jingles: map[int]*Jingle{}, ringing: map[int]*Voice{},
 		outputs: map[string]*retry{"monitor": {}, "cue": {}, "program": {}},

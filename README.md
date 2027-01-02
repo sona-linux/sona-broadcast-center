@@ -87,6 +87,37 @@ The schedule goes on when the window is closed. After the computer was
 restarted, open the program once. It plays the songs, and it does not go on air
 by itself.
 
+Every entry can also have a time of the year: only some months, or only from one
+date to another, every year. Outside of that time it does not play.
+
+### A rotation that fills every hour
+
+Control+Shift+N in the schedule makes a rotation. Add folders and playlists to
+it. One song comes from each of them in turn, until the hour is full.
+
+- It makes a playlist for each hour of the next day, and says so: "Generating
+  playlists". During a long run it says how many are ready. When fewer than 12
+  hours are left, it makes more.
+- A playlist is called, for example, "Saturday January 2nd, 2027 1:00 PM". They
+  are in the folder Sona Broadcast Playlists in your music folder, in a folder
+  with the name of the rotation.
+- At the top of the hour its playlist comes into the running order, in the place
+  of what is left of the hour before. Songs that you added yourself stay.
+- With every day and all day, it runs around the clock. You can also choose
+  some days, some hours, or a time of the year. Then it plays only then.
+- When two rotations have the same hour, the more special one plays. A rotation
+  for December comes before one for the whole year.
+- You can change a playlist before its hour comes. Then it plays as you changed
+  it, and is not made anew.
+- Playlists are deleted when they are older than 7 days. The settings change the
+  number of days; 0 is never. Only playlists that the program made, and that
+  nobody changed, are deleted. Your own playlists are never touched.
+
+Control+Shift+D switches the whole schedule off, for a show with your own
+playlists, and on again. What the rotation still had in the running order goes
+out with it. While it is off, no playlists are made. When you switch it on, the
+missing ones are made, and it goes into the hour that is running.
+
 ## Songs from the file manager
 
 Select songs, folders or playlists in the file manager, press Control+C, go to

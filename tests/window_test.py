@@ -4,7 +4,7 @@ the real file manager (Caja).
     tests/private.sh python3 tests/window_test.py PROGRAM PART
 
 The parts can run at the same time: show, paste, jingles, crash, station,
-breaks, record, schedule. What the
+breaks, record, schedule, rotation. What the
 window gives the screen reader to say is in a log; what is true is asked from
 the engine, as a second window would."""
 
@@ -14,7 +14,9 @@ import subprocess
 import sys
 import time
 
-from rig import Engine, Heard, Sound, Station, check, finish, out, proved_private, song, start, wait_for
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from rig import Engine, Heard, Sound, Station, check, finish, out, proved_private, song, start, wait_for  # noqa: E402
+from sona_broadcast import words  # noqa: E402
 
 SAID = "/tmp/said"
 
@@ -585,6 +587,60 @@ def schedule(program):
           "the schedule can be stopped with the window")
 
 
+def rotation(program):
+    """A playlist for each hour, made with the keyboard, switched off and on."""
+    _s, d, p, e = begin(program)
+    d.hears("The running order is empty")
+    folder("Soul", ("a", 600), ("b", 600))
+    folder("Jazz", ("c", 600), ("d", 600))
+    made = "/tmp/home/Music/Sona Broadcast Playlists/Station"
+    d.key("ctrl+shift+s", wait=0.8)
+    d.key("ctrl+shift+n", wait=0.8)
+    check(d.windows("New rotation for every hour"), "Control+Shift+N in the schedule asks for a rotation")
+    d.type("Station")
+    for name in ("Soul", "Jazz"):
+        d.key("alt+f", wait=1.2)
+        d.type("/tmp/" + name)
+        d.key("Return", wait=1)
+    # Only in some months: none is checked yet.
+    d.key("alt+y", "Down", "alt+s", wait=0.8)
+    check(d.windows("No month is checked") or d.windows("Warning"), "a month has to be checked")
+    d.key("Return", wait=0.5)
+    d.key("alt+y", "Down", "alt+1", "ctrl+a")       # from one date to another
+    d.type("January 1")
+    d.key("alt+2", "ctrl+a")
+    d.type("December 31st")
+    d.key("alt+s")
+    d.hears("Added. Next: Station, ")
+    d.hears("Generating playlists. 24 hours to fill.")
+    d.hears("24 playlists generated. The schedule is ready until ")
+    one = e.ask("hello")["schedule"][0]
+    check((one["take"], one["minute"], one["days"], one["from"], one["to"], one["mix"], len(one["paths"])) ==
+          ("hours", 0, list(range(7)), "01-01", "12-31", True, 2), "the rotation is as it was typed", one)
+    files = sorted(os.listdir(made))
+    soon = time.localtime(time.time() // 3600 * 3600 + 3600)
+    name = f"{time.strftime('%A %B', soon)} {words.nth(soon.tm_mday)}, {soon.tm_year} {words.minute(soon.tm_hour * 60)}.m3u8"
+    check(len(files) == 24 and name in files, "there is a playlist for each hour of a day", (name, files))
+    with open(f"{made}/{name}") as f:
+        text = f.read()
+    check(text.count("/tmp/Soul/") == 3 == text.count("/tmp/Jazz/"), "an hour of both folders", text)
+    # Off for a show of one's own, from the window of the schedule too.
+    d.key("ctrl+shift+d")
+    d.hears("The schedule is switched off.")
+    d.key("Escape", wait=0.5)
+    check(e.ask("hello")["settings"]["schedule_off"], "it is off")
+    d.key("ctrl+shift+d")
+    d.hears("The schedule is switched on.")
+    check(wait_for(lambda: e.ask("hello")["air"].get("line"), 10), "switched on, it goes into the hour that is running")
+    d.hears("From the schedule: Station, ")
+    d.key("ctrl+shift+d")
+    d.hears("went out of the running order") if len(e.ask("hello")["order"]["lines"]) > 1 else None
+    d.key("ctrl+q", wait=0.8)
+    check(d.windows("The show is still running"), "it asks before it closes")
+    d.key("Escape", wait=0.5)
+    p.terminate()
+
+
 def engine_pid():
     for n in os.listdir("/proc"):
         if n.isdigit():
@@ -600,5 +656,5 @@ def engine_pid():
 if __name__ == "__main__":
     proved_private()
     {"show": show, "paste": paste, "jingles": jingles, "crash": crash, "station": station, "breaks": breaks,
-     "record": record, "schedule": schedule}[sys.argv[2]](os.path.realpath(sys.argv[1]))
+     "record": record, "schedule": schedule, "rotation": rotation}[sys.argv[2]](os.path.realpath(sys.argv[1]))
     end()

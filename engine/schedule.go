@@ -29,9 +29,15 @@ type Entry struct {
 	Mix    bool     `json:"mix"`    // in an order of chance
 	Start  string   `json:"start"`  // see below
 
+	Until  int    `json:"until,omitempty"`  // for "hours": the minute of the day when it ends; the same as minute is 24 hours
+	Months []int  `json:"months,omitempty"` // 1 is January; none is all of them
+	From   string `json:"from,omitempty"`   // every year from this date, such as 12-01,
+	To     string `json:"to,omitempty"`     // to this one
+
 	Turn   string   `json:"turn,omitempty"`   // the path that came last, for "one"
 	Played []string `json:"played,omitempty"` // what came in this round, for "songs"
 	last   time.Time
+	folder string // where its playlists are, for "hours"
 }
 
 // What an entry takes each time.
@@ -39,6 +45,7 @@ const (
 	takeAll   = "all"   // everything
 	takeOne   = "one"   // one of its paths, the next one each time
 	takeSongs = "songs" // some songs, going on where it stopped the last time
+	takeHours = "hours" // a playlist for each hour: see hours.go
 )
 
 // When an entry starts.
@@ -73,8 +80,17 @@ func (e *Entry) tidy() error {
 		}
 	}
 	e.Paths = paths
-	if e.Take != takeOne && e.Take != takeSongs {
+	if e.Take != takeOne && e.Take != takeSongs && e.Take != takeHours {
 		e.Take = takeAll
+	}
+	e.Until = min(max(e.Until, 0), 24*60) % (24 * 60)
+	if e.Take == takeHours {
+		e.Minute, e.Until = e.Minute/60*60, e.Until/60*60
+	} else {
+		e.Until = 0
+	}
+	if err := e.tidyYear(); err != nil {
+		return err
 	}
 	if e.Start != startNow && e.Start != startEnd {
 		e.Start = startAfter
@@ -99,7 +115,7 @@ func (e *Entry) due(after, until time.Time) (at time.Time, is bool) {
 		if !at.After(after) {
 			return at, false
 		}
-		if !at.After(until) && slices.Contains(e.Days, (int(at.Weekday())+6)%7) {
+		if !at.After(until) && e.onDay(at) {
 			return at, true
 		}
 	}
@@ -215,7 +231,7 @@ func (s *Show) entry(id int64) *Entry {
 }
 
 func (s *Show) scheduled() bool {
-	return slices.ContainsFunc(s.schedule, func(e *Entry) bool { return e.On })
+	return !s.set.ScheduleOff && slices.ContainsFunc(s.schedule, func(e *Entry) bool { return e.On })
 }
 
 func (s *Show) saveSchedule() {
@@ -230,6 +246,10 @@ func (s *Show) saveSchedule() {
 func (s *Show) watchSchedule(now time.Time) {
 	before := s.scheduleSeen
 	s.scheduleSeen = now
+	if s.set.ScheduleOff {
+		return
+	}
+	s.makePlaylists(now)
 	if before.IsZero() || !now.After(before) {
 		return
 	}
@@ -239,7 +259,7 @@ func (s *Show) watchSchedule(now time.Time) {
 	}
 	var starts []start
 	for _, e := range s.schedule {
-		if !e.On {
+		if !e.On || e.Take == takeHours {
 			continue
 		}
 		at, is := e.due(before, now)
@@ -253,6 +273,17 @@ func (s *Show) watchSchedule(now time.Time) {
 		}
 		starts = append(starts, start{e, at})
 	}
+	// The hour comes last, after what else begins then, such as the news.
+	if hour := topOf(now); hour.After(before) && !hour.Equal(s.lastHour) {
+		if e := rotationAt(s.rotations(), hour); e != nil {
+			s.lastHour = hour
+			if now.Sub(hour) > lateBy {
+				s.tell(Note{What: "schedule-missed", Entry: e.Name, At: hour, Urgent: true})
+			} else {
+				starts = append(starts, start{e, hour})
+			}
+		}
+	}
 	if len(starts) == 0 {
 		return
 	}
@@ -263,17 +294,23 @@ func (s *Show) watchSchedule(now time.Time) {
 		copies[i] = *x.e
 		copies[i].Played = slices.Clone(x.e.Played)
 	}
-	l := s.library()
+	l, overlap := s.library(), s.set.Overlap
 	s.later(func() func() {
 		lines := make([][]*Line, len(copies))
 		for i := range copies {
+			if copies[i].Take == takeHours {
+				lines[i] = copies[i].load(l, starts[i].at, overlap)
+				continue
+			}
 			lines[i] = copies[i].choose(l)
 		}
 		return func() {
 			for i := range copies {
 				c := &copies[i]
 				// It may have been changed or removed meanwhile.
-				if e := s.entry(c.ID); e != nil {
+				if c.Take == takeHours {
+					s.keepTurn(c)
+				} else if e := s.entry(c.ID); e != nil {
 					e.Turn, e.Played = c.Turn, c.Played
 				}
 				s.bring(c, lines[i], starts[i].at)
@@ -291,6 +328,9 @@ func (s *Show) bring(e *Entry, lines []*Line, due time.Time) {
 	}
 	s.remember("schedule")
 	s.forgetPast()
+	if e.Take == takeHours {
+		s.dropHour()
+	}
 	at := len(s.lines)
 	// Two entries for the same moment: the second waits for the first.
 	behind := s.cur != nil && s.cur.line.due.Equal(due)
@@ -303,12 +343,15 @@ func (s *Show) bring(e *Entry, lines []*Line, due time.Time) {
 	}
 	secs := 0.0
 	for _, l := range lines {
-		l.ID, l.due = s.newID(), due
+		l.ID, l.due, l.Hour = s.newID(), due, e.Take == takeHours
 		secs += l.Length
 	}
 	s.lines = slices.Insert(s.lines, at, lines...)
 	s.ordered()
 	n := Note{What: "scheduled", Entry: e.Name, Count: len(lines), Seconds: secs}
+	if e.Take == takeHours {
+		n.File = hourName(due)
+	}
 	now := e.Start == startNow && !behind
 	first := s.cur == nil && s.automatic && !s.micOn && s.upNext() == lines[0]
 	if !now && !first && s.upNext() == lines[0] && (s.cur == nil || !s.automatic) {
@@ -334,7 +377,7 @@ func (s *Show) changeEntry(r *request) reply {
 	old := s.entry(r.Entry)
 	if old != nil {
 		e = *old
-		e.Paths, e.Days = slices.Clone(e.Paths), slices.Clone(e.Days) // The old ones stay until all is right.
+		e.Paths, e.Days, e.Months = slices.Clone(e.Paths), slices.Clone(e.Days), slices.Clone(e.Months) // The old ones stay until all is right.
 	} else if r.Entry != 0 {
 		return refused("gone-entry")
 	}
@@ -355,8 +398,16 @@ func (s *Show) changeEntry(r *request) reply {
 		s.schedule = append(s.schedule, &e)
 	}
 	s.sortSchedule()
-	s.saveSchedule()
+	s.changedSchedule()
 	return reply{"ok": true, "entry": e.ID}
+}
+
+// changedSchedule is called when the person changed it: other playlists may be
+// needed now.
+func (s *Show) changedSchedule() {
+	s.saveSchedule()
+	s.makeAgain = true
+	s.makeNumber.Add(1)
 }
 
 func (s *Show) sortSchedule() {
@@ -365,13 +416,13 @@ func (s *Show) sortSchedule() {
 
 func (s *Show) useEntry(e *Entry, r *request) reply {
 	e.On = r.On
-	s.saveSchedule()
+	s.changedSchedule()
 	return reply{"ok": true}
 }
 
 func (s *Show) removeEntry(e *Entry, _ *request) reply {
 	s.schedule = slices.DeleteFunc(s.schedule, func(o *Entry) bool { return o == e })
-	s.saveSchedule()
+	s.changedSchedule()
 	return reply{"ok": true}
 }
 

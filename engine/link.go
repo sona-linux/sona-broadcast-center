@@ -16,7 +16,7 @@ import (
 
 // Protocol goes up by one when the window and the engine would no longer
 // understand each other.
-const Protocol = 7
+const Protocol = 8
 
 // The window talks to the engine over a socket, one line of JSON for each
 // thing. It asks {"id": 1, "do": "next"} and is answered {"id": 1, "ok": true}
@@ -197,7 +197,7 @@ func init() {
 		"hello": func(s *Show, c *client, _ *request, _ func(reply)) reply {
 			s.windows[c] = true
 			return reply{"ok": true, "protocol": Protocol, "order": s.orderNow(), "air": s.airNow(),
-				"jingles": s.jinglesNow(), "settings": s.set, "record_folder": usualRecordFolder(), "stream": s.streamNow(), "schedule": s.scheduleNow(), "notes": s.notes}
+				"jingles": s.jinglesNow(), "settings": s.set, "record_folder": usualRecordFolder(), "playlist_folder": s.playlistFolder, "stream": s.streamNow(), "schedule": s.scheduleNow(), "notes": s.notes}
 		},
 		"bye": func(s *Show, c *client, _ *request, _ func(reply)) reply {
 			delete(s.windows, c) // The show goes on without a window, as the person wants.
@@ -277,6 +277,7 @@ func init() {
 		"entry":        simple(func(s *Show, r *request) reply { return s.changeEntry(r) }), // a new one with entry 0
 		"entry-use":    withEntry((*Show).useEntry),
 		"entry-remove": withEntry((*Show).removeEntry),
+		"schedule-use": simple(func(s *Show, r *request) reply { return s.useSchedule(r.On) }), // all of it
 
 		// the running order
 		"add": func(s *Show, _ *client, r *request, answer func(reply)) reply {
@@ -496,7 +497,7 @@ func (s *Show) change(some json.RawMessage) reply {
 	if err := json.Unmarshal(some, &set); err != nil {
 		return reply{"ok": false, "why": "not-understood", "detail": err.Error()}
 	}
-	set.Jingles, set.Stations = was.Jingles, was.Stations
+	set.Jingles, set.Stations, set.ScheduleOff = was.Jingles, was.Stations, was.ScheduleOff
 	set.tidy()
 	s.set, s.newSet = set, true
 	s.saveSettings()

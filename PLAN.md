@@ -59,8 +59,10 @@ computer's output.
    advertisements with dates, playlists for days ahead. The biggest step.
    Done when it makes a week of playlists that keep every rule, and plays on
    after a restart in the middle. Begun: a schedule by the day of the week and the
-   time, with rotations (`engine/schedule.go`). Still to come: a plan for each hour,
-   rules, dates, playlists for days ahead, and starting by itself with the computer.
+   time, with rotations (`engine/schedule.go`), dates, and a playlist for each hour of
+   the next day (`engine/hours.go`). Still to come: a plan for what an hour is made
+   of, rules, advertisements, playlists for a week ahead, and starting by itself
+   with the computer.
 8. Station retires: its settings are taken over, nothing of anyone's is
    deleted.
 

@@ -129,6 +129,7 @@ NUMBERS = [     # the setting, its words, the highest value, the step
     ("under_voice", "How loud the music stays while you _talk, in percent", 100, 5),
     ("end_warning", "_Beep this many seconds before a song ends, 0 for never", 120, 5),
     ("mic_reminder", "Remind me of an open _microphone after this many seconds, 0 for never", 3600, 30),
+    ("keep_playlists", "_Days until a playlist made for an hour is deleted, 0 for never", 365, 1),
 ]
 
 
@@ -411,16 +412,44 @@ class Schedule(Lines):
 
     def __init__(self, window):
         super().__init__(window, "Your schedule", "Schedule", "_Add an entry",
-                         "The schedule is empty. Control+N adds something that plays by itself.",
+                         "The schedule is empty. Control+N adds something that plays by itself, and Control+Shift+N a "
+                         "rotation that fills every hour.",
                          {"add": window.entry_add, "change": window.entry_change, "use": window.entry_use,
                           "remove": window.entry_remove})
+        self.list.set_size_request(-1, 160)
+        row = Gtk.Box(spacing=6)
+        rotation = Gtk.Button(label="Add a r_otation for every hour", use_underline=True)
+        rotation.connect("clicked", lambda _b: window.rotation_add())
+        made = Gtk.Button(label="Open the folder of _playlists", use_underline=True)
+        made.connect("clicked", lambda _b: window.open_playlists())
+        self.on = Gtk.CheckButton(label="The schedule is switched o_n", use_underline=True)
+        self.on.connect("toggled", self.switched)
+        for w in (rotation, made, self.on):
+            row.pack_start(w, False, False, 0)
+        self.get_content_area().pack_start(row, False, False, 0)
+        row.show_all()
+
+    def switched(self, check):
+        if check.get_active() == bool(self.owner.settings.get("schedule_off")):
+            self.owner.act_schedule_use()
+
+    def on_key(self, dialog, event):
+        held = event.state & Gtk.accelerator_get_default_mod_mask()
+        both = Gdk.ModifierType.CONTROL_MASK | Gdk.ModifierType.SHIFT_MASK
+        name = Gdk.keyval_name(event.keyval)
+        if held == both and name in ("n", "N", "d", "D"):
+            self.owner.rotation_add() if name in "nN" else self.owner.act_schedule_use()
+            return True
+        return super().on_key(dialog, event)
 
     def use_words(self, e):
         return "S_witch it off" if e and e["on"] else "S_witch it on"
 
     def fill(self, schedule):
-        self.show_things(schedule, [(e["id"], words.entry(e)) for e in schedule],
-                         (words.next_entry(schedule) or "Everything is switched off.") + " The schedule goes on when this "
+        off = bool(self.owner.settings.get("schedule_off"))
+        self.on.set_active(not off)
+        self.show_things(schedule, [(e["id"], words.entry(e)) for e in schedule], "The whole schedule is switched off. "
+                         "Control+Shift+D switches it on." if off else (words.next_entry(schedule) or "Everything is switched off.") + " The schedule goes on when this "
                          "program is closed. After the computer was restarted, open it once.")
 
 
@@ -436,11 +465,15 @@ REPEATS = [("every", "Every day", range(7)), ("work", "Monday to Friday", range(
            ("weekend", "Saturday and Sunday", (5, 6))] + [
     (str(n), f"Every week on {day}", (n,)) for n, day in enumerate(words.DAYS)]
 TAKES = [("all", "Everything"), ("one", "One playlist, folder or song of the list, the next one each time"),
-         ("songs", "Some songs, going on where it stopped the last time")]
+         ("songs", "Some songs, going on where it stopped the last time"),
+         ("hours", "A new playlist for each hour, one song from each of the list in turn")]
+YEAR = [("all", "The whole year"), ("months", "Only in the months that are checked below"),
+        ("dates", "Only from one date to another, every year")]
 STARTS = [("after", "When the song that is playing ends"), ("now", "At once, and what is playing fades out"),
           ("end", "At the end of the running order")]
 NEW_ENTRY = {"name": "", "minute": 360, "days": list(range(7)), "paths": [], "take": "all", "count": 10, "mix": False,
-             "start": "after"}
+             "start": "after", "until": 0, "months": [], "from": "", "to": ""}
+ROTATION = dict(NEW_ENTRY, minute=0, take="hours", mix=True)
 
 
 def _choice(some, now):
@@ -451,45 +484,62 @@ def _choice(some, now):
     return box
 
 
-def entry(window, now=None, last=None):
+def entry(window, now=None, last=None, rotation=False):
     """A new entry of the schedule, or the one in now. Gives its settings, or
-    None. last is the folder where files were chosen before."""
-    box, grid = _form(window, f"Change {now['name']}" if now else "New entry of the schedule", "_Save")
-    now = now or NEW_ENTRY
+    None. rotation is for a new one with a playlist for each hour. last is the folder where files were chosen before."""
+    box, grid = _form(window, f"Change {now['name']}" if now else "New rotation for every hour" if rotation else
+                      "New entry of the schedule", "_Save")
+    now = dict(NEW_ENTRY, **(now or (ROTATION if rotation else {})))
     name = Gtk.Entry(text=now["name"], activates_default=True)
     _row(grid, 0, "_Name, or nothing for the name of what is played", name)
     clock = Gtk.Entry(text=words.minute(now["minute"]), activates_default=True)
-    _row(grid, 1, "_Time, such as 6:30 PM or 18:30", clock)
+    _row(grid, 1, "_Time, such as 6:30 PM", clock)
+    each = now["take"] == "hours"
+    all_day = Gtk.CheckButton(label="A_ll day, every hour", use_underline=True,
+                              active=not each or not now["minute"] and not now["until"])
+    grid.attach(all_day, 1, 2, 1, 1)
+    until = Gtk.Entry(text=words.minute(now["until"]) if each else "", activates_default=True)
+    _row(grid, 3, "_Until, such as 11:00 PM", until)
     known = next((i for i, _label, days in REPEATS if list(days) == now["days"]), "some")
     repeat = _choice([(i, label) for i, label, _days in REPEATS] + [("some", "The days that are checked below")], known)
-    _row(grid, 2, "_Days", repeat)
+    _row(grid, 4, "_Days", repeat)
     week = Gtk.Box(spacing=6)
     checks = [Gtk.CheckButton(label=day, active=n in now["days"]) for n, day in enumerate(words.DAYS)]
     for c in checks:
         week.pack_start(c, False, False, 0)
-    grid.attach(week, 1, 3, 1, 1)
+    grid.attach(week, 1, 5, 1, 1)
+    year = _choice(YEAR, "dates" if now["from"] else "months" if now["months"] else "all")
+    _row(grid, 6, "Time of the _year", year)
+    twelve = Gtk.Grid(column_spacing=6)
+    months = [Gtk.CheckButton(label=m, active=n in now["months"]) for n, m in enumerate(words.MONTHS, 1)]
+    for n, c in enumerate(months):
+        twelve.attach(c, n % 6, n // 6, 1, 1)
+    grid.attach(twelve, 1, 7, 1, 1)
+    first, final = (Gtk.Entry(text=words.date(now[name]) if now[name] else "", activates_default=True) for name in ("from", "to"))
+    _row(grid, 8, "First day, such as December _1", first)
+    _row(grid, 9, "Last day, such as December _26", final)
     paths = list(now["paths"])
     sources = List("What is played")
     frame = scrolled(sources, 110)
     frame.set_vexpand(True)
-    _row(grid, 4, "What is _played", frame)
-    grid.get_child_at(0, 4).set_mnemonic_widget(sources)
+    _row(grid, 10, "What is _played", frame)
+    grid.get_child_at(0, 10).set_mnemonic_widget(sources)
     row = Gtk.Box(spacing=6)
     add, folder, remove = (Gtk.Button(label=label, use_underline=True) for label in (
         "_Add songs or playlists", "Add a _folder", "_Remove from the list"))
     for b in (add, folder, remove):
         row.pack_start(b, False, False, 0)
-    grid.attach(row, 1, 5, 1, 1)
+    grid.attach(row, 1, 11, 1, 1)
     take = _choice(TAKES, now["take"])
-    _row(grid, 6, "_Each time", take)
+    _row(grid, 12, "_Each time", take)
     count = Gtk.SpinButton.new_with_range(1, 500, 1)
     count.set_value(now["count"])
     count.set_activates_default(True)
-    _row(grid, 7, "_How many songs each time", count)
+    _row(grid, 13, "_How many songs each time", count)
     mix = Gtk.CheckButton(label="_Mix the songs", use_underline=True, active=now["mix"])
-    grid.attach(mix, 1, 8, 1, 1)
+    grid.attach(mix, 1, 14, 1, 1)
     start = _choice(STARTS, now["start"])
-    _row(grid, 9, "It _begins", start)
+    _row(grid, 15, "It _begins", start)
 
     def show(go=None):
         sources.fill([(p, _source(p)) for p in paths])
@@ -520,17 +570,24 @@ def entry(window, now=None, last=None):
 
     def fit(*_a):
         """Only what counts can be reached."""
-        week.set_sensitive(repeat.get_active_id() == "some")
-        count.set_sensitive(take.get_active_id() == "songs")
+        each, part = take.get_active_id() == "hours", year.get_active_id()
+        for n, there in ((1, not each or not all_day.get_active()), (2, each), (3, each and not all_day.get_active()),
+                         (5, repeat.get_active_id() == "some"), (7, part == "months"), (8, part == "dates"),
+                         (9, part == "dates"), (13, take.get_active_id() == "songs")):
+            for side in (0, 1):
+                w = grid.get_child_at(side, n)
+                if w:
+                    w.set_visible(there)
     add.connect("clicked", lambda _b: bring(False))
     folder.connect("clicked", lambda _b: bring(True))
     remove.connect("clicked", take_out)
     sources.connect("key-press-event", on_sources_key)
-    repeat.connect("changed", fit)
-    take.connect("changed", fit)
-    fit()
+    for w in (repeat, take, year):
+        w.connect("changed", fit)
+    all_day.connect("toggled", fit)
     show()
     box.show_all()
+    fit()
     name.grab_focus()
     got = None
     while box.run() == Gtk.ResponseType.OK:
@@ -540,9 +597,24 @@ def entry(window, now=None, last=None):
         minute = now["minute"] if typed == words.minute(now["minute"]) else words.minute_of(typed)
         days = next((list(d) for i, _label, d in REPEATS if i == repeat.get_active_id()),
                     [n for n, c in enumerate(checks) if c.get_active()])
+        each, part, end = take.get_active_id() == "hours", year.get_active_id(), 0
+        if each and all_day.get_active():
+            minute = 0
+        elif each:
+            end = words.minute_of(until.get_text())
+        some = [n for n, c in enumerate(months, 1) if c.get_active()] if part == "months" else []
+        dates = [words.date_of(w.get_text()) for w in (first, final)] if part == "dates" else ["", ""]
         wrong = None
         if minute is None:
-            wrong = clock, "That is not a time.", "Write it as 6:30 PM or 18:30."
+            wrong = clock, "That is not a time.", "Write it as 6:30 PM."
+        elif end is None:
+            wrong = until, "That is not a time.", "Write it as 11:00 PM."
+        elif each and (minute % 60 or end % 60):
+            wrong = (clock if minute % 60 else until), "A rotation begins and ends at a full hour.", "Write it as 6:00 PM."
+        elif part == "months" and not some:
+            wrong = months[0], "No month is checked.", "Check at least one month, or choose the whole year."
+        elif None in dates:
+            wrong = (first if dates[0] is None else final), "That is not a date.", "Write it as December 1."
         elif not days:
             wrong = checks[0], "No day is checked.", "Check at least one day, or choose every day."
         elif not paths:
@@ -552,7 +624,8 @@ def entry(window, now=None, last=None):
             wrong[0].grab_focus()
             continue
         got = {"name": name.get_text(), "minute": minute, "days": days, "paths": paths, "take": take.get_active_id(),
-               "count": int(count.get_value()), "mix": mix.get_active(), "start": start.get_active_id()}
+               "count": int(count.get_value()), "mix": mix.get_active(), "start": start.get_active_id(),
+               "until": end, "months": some, "from": dates[0], "to": dates[1]}
         break
     box.destroy()
     return got

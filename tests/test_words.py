@@ -150,7 +150,47 @@ class Schedule(unittest.TestCase):
                 (friday, [dict(self.ENTRY, on=False)], ""), (friday, [], "")):
             self.assertEqual(words.next_entry(some, now), wanted)
 
+    def test_dates(self):
+        for typed, wanted in (("December 1", "12-01"), ("dec 1st", "12-01"), ("1 December", "12-01"), ("2nd of Jan", "01-02"),
+                              ("12/24", "12-24"), ("Feb 29", "02-29"), ("Feb 30", None), ("13/1", None), ("soon", None), ("", None)):
+            self.assertEqual(words.date_of(typed), wanted, typed)
+        self.assertEqual([words.date(d) for d in ("12-01", "01-22", "03-13", "11-11")],
+                         ["December 1st", "January 22nd", "March 13th", "November 11th"])
+        self.assertEqual(words.date_of(words.date("10-31")), "10-31")
+
+    def test_twelve_hours(self):
+        self.assertEqual([words.minute(n) for n in (0, 390, 720, 1110, 1439)],
+                         ["12:00 AM", "6:30 AM", "12:00 PM", "6:30 PM", "11:59 PM"])
+
+    ROTATION = dict(ENTRY, take="hours", minute=0, until=0, days=list(range(7)), name="All", months=[])
+
+    def test_a_rotation(self):
+        r = self.ROTATION
+        self.assertEqual(words.entry(r), "All day, every day: All, a playlist for each hour, from 2 in turn, mixed, after the "
+                         "song that is playing")
+        self.assertTrue(words.entry(dict(r, minute=1320, until=120, days=[4], months=[6, 7])).startswith(
+            "10:00 PM to 2:00 AM, every Friday, only in June and July: All, "))
+        self.assertIn("every day, only from December 1st to January 2nd: ", words.entry(dict(r, **{"from": "12-01", "to": "01-02"})))
+        now = datetime.datetime(2027, 1, 2, 13, 20)         # a Saturday
+        xmas = dict(r, name="Christmas", **{"from": "12-20", "to": "01-02"})
+        for some, wanted in (
+                ([r], "Next: All, today at 2:00 PM."),
+                ([r, xmas], "Next: Christmas, today at 2:00 PM."),
+                ([dict(r, minute=1320, until=120, days=[4])], "Next: All, on Friday at 10:00 PM."),
+                ([dict(r, minute=720, until=840)], "Next: All, tomorrow at 12:00 PM."),
+                ([dict(r, months=[7])], "Next: All, on Thursday July 1st at 12:00 AM."),
+                ([dict(r, months=[2], **{"from": "02-29", "to": "02-29"})], "Next: All, on Tuesday February 29th, 2028 at 12:00 AM.")):
+            self.assertEqual(words.next_entry(some, now), wanted)
+        # In the middle of a night that began the day before.
+        self.assertEqual(words.next_entry([dict(r, minute=1320, until=120, days=[4])], datetime.datetime(2027, 1, 2, 0, 30)),
+                         "Next: All, today at 1:00 AM.")
+
     def test_every_note_has_words(self):
+        self.assertEqual(words.note({"what": "generating", "of": 24})[1], "Generating playlists. 24 hours to fill.")
+        self.assertEqual(words.note({"what": "generating", "count": 5, "of": 24})[1], "Generating playlists. 5 of 24 are ready.")
+        self.assertIn("24 playlists generated. The schedule is ready until S", words.note(
+            {"what": "generated", "count": 24, "at": "2027-01-02T13:00:00Z"})[1])
+        self.assertIn("could not be written", words.note({"what": "not-generated", "why": "disk full"})[1])
         n = {"what": "scheduled", "entry": "Morning", "count": 3, "seconds": 600}
         self.assertEqual(words.note(n)[1], "From the schedule: Morning, 3 songs, 10 minutes.")
         self.assertIn("Space starts it.", words.note(dict(n, why="waits"))[1])

@@ -11,7 +11,7 @@ import gi
 
 gi.require_version("Gtk", "3.0")
 gi.require_version("Gdk", "3.0")
-from gi.repository import Gdk, GLib, Gtk  # noqa: E402
+from gi.repository import Gdk, Gio, GLib, Gtk  # noqa: E402
 
 from . import dialogs, keys, speech, words  # noqa: E402
 from .clipboard import Clipboard  # noqa: E402
@@ -240,7 +240,7 @@ class Window(Gtk.ApplicationWindow):
             return
         self.ready = True
         self.settings = h["settings"]
-        self.record_folder = h["record_folder"]
+        self.record_folder, self.playlist_folder = h["record_folder"], h["playlist_folder"]
         self.show_buttons()
         self.show_schedule(h["schedule"])
         self.show_stream(h["stream"])
@@ -276,6 +276,7 @@ class Window(Gtk.ApplicationWindow):
         elif event == "settings":
             self.settings = what
             self.show_buttons()
+            self.show_schedule(self.schedule)
             self.show_stations()
         elif event == "schedule":
             self.show_schedule(what)
@@ -355,6 +356,7 @@ class Window(Gtk.ApplicationWindow):
 
     def show_schedule(self, schedule):
         self.schedule = schedule
+        self.rename("schedule_use", "Switch the schedule " + ("_on" if self.settings.get("schedule_off") else "_off"))
         if self.schedule_list:
             self.schedule_list.fill(schedule)
 
@@ -477,8 +479,32 @@ class Window(Gtk.ApplicationWindow):
         self.schedule_list.start()
         self.schedule_list = None
 
-    def entry_add(self):
-        got = dialogs.entry(self.schedule_list or self, last=self.folder)
+    def act_schedule_use(self):
+        on = bool(self.settings.get("schedule_off"))
+
+        def done(a):
+            if on:
+                self.both("The schedule is switched on.")
+            else:
+                n = a.get("dropped")
+                self.both("The schedule is switched off." + (f" {words.count(n, 'song')} of it went out of the running order."
+                                                             if n else ""))
+        self.engine.ask("schedule-use", self.answered(done), on=on)
+
+    def open_playlists(self):
+        if not os.path.isdir(self.playlist_folder):
+            self.say("No playlist was made yet.")
+            return
+        try:
+            Gio.AppInfo.launch_default_for_uri(GLib.filename_to_uri(self.playlist_folder), None)
+        except GLib.Error as e:
+            self.say(f"The folder could not be opened: {e.message}")
+
+    def rotation_add(self):
+        self.entry_add(rotation=True)
+
+    def entry_add(self, rotation=False):
+        got = dialogs.entry(self.schedule_list or self, last=self.folder, rotation=rotation)
         if not got:
             return
 
@@ -889,7 +915,7 @@ class Window(Gtk.ApplicationWindow):
         dialogs.show_help(self)
 
     def act_close(self):
-        on = self.ready and any(e["on"] for e in self.schedule)
+        on = self.ready and not self.settings.get("schedule_off") and any(e["on"] for e in self.schedule)
         if self.ready and (self.air.get("line") or self.air["microphone"] or self.air["jingles"]
                            or self.air.get("recording") or self.stream["state"] != "off"):
             stop = "_Stop the show" + ("" if self.stream["state"] == "off" else " and go off the air")

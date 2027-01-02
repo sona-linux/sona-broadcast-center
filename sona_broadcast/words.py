@@ -50,8 +50,9 @@ def _shown(t):
 
 
 def minute(n):
-    """A minute of the day, 0 to 1439, as a time."""
-    return _shown(datetime.datetime(2000, 1, 1, n // 60, n % 60).timetuple())
+    """A minute of the day, 0 to 1439, as a time: 6:30 PM. The schedule always
+    has the 12 hour clock, whatever the computer is set to."""
+    return f"{n // 60 % 12 or 12}:{n % 60:02} {'PM' if n // 60 % 24 >= 12 else 'AM'}"
 
 
 def minute_of(typed):
@@ -81,32 +82,102 @@ def days(some):
     return "every " + both([DAYS[d] for d in some])
 
 
+MONTHS = ("January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November",
+          "December")
+
+
+def nth(n):
+    """1st, 2nd, 3rd, 4th."""
+    return f"{n}{'th' if n // 10 == 1 else {1: 'st', 2: 'nd', 3: 'rd'}.get(n % 10, 'th')}"
+
+
+def date(text):
+    """A date of every year, 12-01, as people say it."""
+    month, day = text.split("-")
+    return f"{MONTHS[int(month) - 1]} {nth(int(day))}"
+
+
+def date_of(typed):
+    """What somebody typed as a date of every year, as 12-01, or None: December 1, Dec 1st, 1 December, 12/1."""
+    typed = typed.strip().casefold()
+    m = re.fullmatch(r"(\d{1,2})[/-](\d{1,2})", typed)
+    if m:
+        month, day = int(m[1]), int(m[2])
+    else:
+        m = re.fullmatch(r"([a-z]{3,})\.? (\d{1,2})(?:st|nd|rd|th)?", typed)
+        name, day = (m[1], int(m[2])) if m else ("", 0)
+        if not m:
+            m = re.fullmatch(r"(\d{1,2})(?:st|nd|rd|th)?\.? (?:of )?([a-z]{3,})\.?", typed)
+            name, day = (m[2], int(m[1])) if m else ("", 0)
+        month = next((n for n, full in enumerate(MONTHS, 1) if name and full.casefold().startswith(name)), 0)
+    try:
+        return datetime.date(2028, month, day).strftime("%m-%d")      # a year with a February 29
+    except ValueError:
+        return None
+
+
+def season(e):
+    """When in the year an entry plays, or "" for always."""
+    some = []
+    if e.get("months"):
+        some.append("only in " + both([MONTHS[m - 1] for m in e["months"]]))
+    if e.get("from"):
+        some.append(f"only from {date(e['from'])} to {date(e['to'])}")
+    return ", ".join(some)
+
+
+def hours(e):
+    """The hours of a rotation."""
+    begin, until = e["minute"], e.get("until", 0)
+    if begin == until:
+        return "All day" if not begin else f"24 hours from {minute(begin)}"
+    return f"{minute(begin)} to {minute(until)}"
+
+
 def entry(e):
     """A line of the schedule. The time comes first: that is what one looks for."""
     n = len(e["paths"])
-    what = {"all": "everything", "one": f"one of {n} in turn", "songs": f"{count(e['count'], 'song')} each time"}[e["take"]]
+    each = e["take"] == "hours"
+    what = {"all": "everything", "one": f"one of {n} in turn", "songs": f"{count(e['count'], 'song')} each time",
+            "hours": "a playlist for each hour" + (f", from {n} in turn" if n > 1 else "")}[e["take"]]
     start = {"after": "after the song that is playing", "now": "at once", "end": "at the end of the running order"}[e["start"]]
-    return (f"{'' if e['on'] else 'Off: '}{minute(e['minute'])}, {days(e['days'])}: {e['name']}, {what}"
-            f"{', mixed' if e['mix'] else ''}, {start}")
+    year = season(e)
+    return (f"{'' if e['on'] else 'Off: '}{hours(e) if each else minute(e['minute'])}, {days(e['days'])}"
+            f"{', ' + year if year else ''}: {e['name']}, {what}{', mixed' if e['mix'] else ''}, {start}")
+
+
+def _plays_on(e, day):
+    if day.weekday() not in e["days"] or e.get("months") and day.month not in e["months"]:
+        return False
+    d, begin, end = day.strftime("%m-%d"), e.get("from"), e.get("to")
+    return not begin or (begin <= d <= end if begin <= end else d >= begin or d <= end)
+
+
+def _next(e, now):
+    """The next moment at which an entry begins, or a new hour of a rotation."""
+    many = ((e.get("until", 0) - e["minute"]) // 60 - 1) % 24 + 1 if e["take"] == "hours" else 1
+    for ahead in range(-1, 4 * 366):       # A February 29 can be far away.
+        day = now.date() + datetime.timedelta(ahead)
+        if _plays_on(e, day):
+            first = datetime.datetime.combine(day, datetime.time(e["minute"] // 60, e["minute"] % 60))
+            for n in range(many):
+                if first + datetime.timedelta(hours=n) > now:
+                    return first + datetime.timedelta(hours=n)
+    return None
 
 
 def next_entry(schedule, now=None):
     """What the schedule plays next, as a sentence, or ""."""
     now = now or datetime.datetime.now()
-    best = None
-    for e in schedule:
-        for ahead in range(8):
-            day = now.date() + datetime.timedelta(ahead)
-            at = datetime.datetime.combine(day, datetime.time(e["minute"] // 60, e["minute"] % 60))
-            if e["on"] and day.weekday() in e["days"] and at > now:
-                if best is None or at < best[0]:
-                    best = at, ahead, e
-                break
-    if best is None:
+    some = [(at, not season(e), len(e["days"]), n, e) for n, e in enumerate(schedule) if e["on"] for at in [_next(e, now)] if at]
+    if not some:
         return ""
-    at, ahead, e = best
+    at, *_rest, e = min(some)
+    ahead = (at.date() - now.date()).days
     day = {0: "today", 1: "tomorrow", 7: f"next {DAYS[at.weekday()]}"}.get(ahead, "on " + DAYS[at.weekday()])
-    return f"Next: {e['name']}, {day} at {minute(e['minute'])}."
+    if ahead > 7:
+        day += f" {MONTHS[at.month - 1]} {nth(at.day)}" + (f", {at.year}" if at.year != now.year else "")
+    return f"Next: {e['name']}, {day} at {minute(at.hour * 60 + at.minute)}."
 
 
 def when(stamp):
@@ -225,6 +296,7 @@ WHY = {
     "recorder": "The recorder stopped.",
     "gone-entry": "That entry of the schedule is not there any more.",
     "no-days": "No day is chosen.",
+    "bad-dates": "The dates are not right.",
     "no-paths": "There is nothing to play in it yet.",
     "own-sound": "The computer uses its own sound as its microphone. Choose your microphone in the settings, "
                  "Control+Comma.",
@@ -232,7 +304,8 @@ WHY = {
 
 UNDONE = {"add": "Adding is undone.", "open": "Opening is undone.", "remove": "Removing is undone.",
           "clear": "The running order is back.", "move": "Moving is undone.",
-          "schedule": "What the schedule added is taken out."}
+          "schedule": "What the schedule added is taken out.",
+          "schedule-off": "The songs of the schedule are back."}
 
 
 def why(reason):
@@ -344,12 +417,22 @@ def note(n, automatic=True):
     if what == "cue-failed":
         return ("The cue sheet of the recording could not be written. The recording itself goes on.",) * 2
     if what == "scheduled":
-        words = f"From the schedule: {n['entry']}, {count(n['count'], 'song')}, {length(n.get('seconds', 0))}."
+        words = f"From the schedule: {n['entry']}, {n['file'] + ', ' if n.get('file') else ''}{count(n['count'], 'song')}, {length(n.get('seconds', 0))}."
         return (words + (" Space starts it." if n.get("why") == "waits" else ""),) * 2
+    if what == "generating":
+        return (f"Generating playlists. {n['count']} of {n['of']} are ready." if n.get("count") else
+                f"Generating playlists. {count(n['of'], 'hour')} to fill.",) * 2
+    if what == "generated":
+        at = datetime.datetime.fromtimestamp(when(n["at"]))
+        return (f"{count(n['count'], 'playlist')} generated. The schedule is ready until {DAYS[at.weekday()]} at "
+                f"{minute(at.hour * 60 + at.minute)}.",) * 2
+    if what == "not-generated":
+        return (f"The playlists could not be written. {why(n.get('why'))} It is tried again in an hour.",) * 2
     if what == "schedule-empty":
         return (f"The schedule found nothing to play in {n['entry']}.",) * 2
     if what == "schedule-missed":
-        return (f"The schedule missed {n['entry']}, at {time_of_day(when(n['at']))}: the computer slept, or its clock "
+        at = time.localtime(when(n["at"]))
+        return (f"The schedule missed {n['entry']}, at {minute(at.tm_hour * 60 + at.tm_min)}: the computer slept, or its clock "
                 "was set.",) * 2
     if what == "unreadable-schedule":
         return (f"The schedule could not be read. The old file is now {os.path.basename(n.get('why', ''))}.",) * 2

@@ -88,6 +88,8 @@ ACTIONS = [
            "The list of stations your show can go to: add, change and remove them, and choose which ones are used."),
     Action("schedule", "Sche_dule", ["Control+Shift+S"], "", "rest",
            "Songs, folders and playlists that play by themselves, every day or on some days, at the time you choose."),
+    Action("schedule_use", "Switch the schedule _off", ["Control+Shift+D"], "", "rest",
+           "For a show with your own playlists. The same key switches it on again, and then playlists are made again."),
     Action("settings", "S_ettings", ["Control+Comma"], "", "rest",
            "The headphones, the microphone, how songs follow each other, and what is said."),
     Action("all_buttons", "Show all _buttons", ["Control+Shift+K"], "", "rest",
@@ -108,7 +110,7 @@ SIMPLE = {"broadcast", "record", "talk", "talk_break", "next", "stop", "micropho
 
 # Keys that do not repeat while they are held down.
 ONCE = {"broadcast", "record", "talk", "station", "all_buttons", "next", "stop", "stop_now", "automatic", "microphone", "play", "play_now", "jingle", "listen", "listen_end",
-        "clear", "copy", "pick_up", "paste", "talk_break", "undo", "choose_jingle", "to_key", "close", "help", "settings", "schedule"}
+        "clear", "copy", "pick_up", "paste", "talk_break", "undo", "choose_jingle", "to_key", "close", "help", "settings", "schedule", "schedule_use"}
 
 NAMES = {"space": "Space", "MenuKB": "Menu", "Return": "Enter", "KP_Enter": "Enter", "ISO_Enter": "Enter", "comma": "Comma",
          "KP_Delete": "Delete", "KP_Up": "Up", "KP_Down": "Down", "KP_Left": "Left",
@@ -184,6 +186,20 @@ where it stopped the last time. It can wait for the song that is playing, start 
 running order. While your microphone is open, what waits for a song waits for you too, and Space starts it. The schedule \
 goes on when this window is closed. After the computer was restarted, open this program once. The schedule plays the \
 songs; it does not connect you to your station.
+
+A rotation fills every hour by itself. In the schedule, Control+Shift+N makes one. Add your folders and playlists to \
+it: one song comes from each in turn, until the hour is full. For each hour of the next day it makes a playlist, called \
+for example Saturday January 2nd, 2027 1:00 PM. At the top of the hour that playlist comes into the running order, in \
+the place of what is left of the hour before. What you added yourself stays. Every day and all day is a station that \
+plays round the clock. You can also choose days of the week, hours, months, or dates of the year. When two rotations \
+have the same hour, the more special one plays: one for December comes before one for the whole year.
+
+The playlists are in the folder Sona Broadcast Playlists in your music folder, and you can change or delete them. After \
+7 days they are deleted. The settings change that. A playlist that you made or changed yourself is never deleted.
+
+Control+Shift+D switches the whole schedule off, for a show with your own playlists, and on again. What the rotation had \
+in the running order goes out, and Control+Z brings it back. While it is off, no playlists are made. When it is on again, \
+they are made again, and it goes into the hour that is running.
 
 Two short beeps mean that the song ends in 10 seconds. Only you hear them. In the settings you can make that up to 2 \
 minutes, or switch it off.
