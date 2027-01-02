@@ -299,6 +299,7 @@ WHY = {
     "encoder": "The sound could not be made ready for the station.",
     "talk-break": "That is a talk break. There is nothing to hear in it.",
     "record-here": "A recording starts there. Enter changes its name and its folder.",
+    "record-stops-here": "The recording stops there. Delete takes that place out.",
     "recording": "It is being recorded already.",
     "not-recording": "Nothing is being recorded.",
     "record-folder": "Nothing can be written in the folder for recordings. Control+Comma, the settings, can choose "

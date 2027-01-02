@@ -172,16 +172,17 @@ func (e *Entry) choose(l Library) []*Line {
 			}
 			if e.Mix {
 				rand.Shuffle(len(all), func(i, j int) { all[i], all[j] = all[j], all[i] })
-				// Recordings start before everything.
-				slices.SortStableFunc(all, func(a, b string) int {
+				// Recordings start before everything, and stop after it.
+				turn := func(path string) int {
 					switch {
-					case isPlace(a) == isPlace(b):
-						return 0
-					case isPlace(a):
+					case path == stopMark:
+						return 1
+					case isPlace(path):
 						return -1
 					}
-					return 1
-				})
+					return 0
+				}
+				slices.SortStableFunc(all, func(a, b string) int { return turn(a) - turn(b) })
 			}
 			e.Played = nil
 			return found(all)
@@ -369,7 +370,13 @@ func (s *Show) bring(e *Entry, lines []*Line, due time.Time, b *block, bad failu
 	s.remember("schedule")
 	s.forgetPast()
 	if e.Take == takeHours {
+		// The recording of the hour before stops, also when its playlist was too
+		// long to get to that place.
+		old := lastPlace(slices.DeleteFunc(slices.Clone(s.lines[s.pos:]), func(l *Line) bool { return !l.Hour }))
 		s.dropHour()
+		if s.recorder != nil && old != nil && old.Record.Stop {
+			lines = slices.Insert(lines, 0, &Line{Track: old.Track})
+		}
 	}
 	at := len(s.lines)
 	// Two entries for the same moment: the second waits for the first.

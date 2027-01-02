@@ -91,7 +91,7 @@ file carry the same number, by which they find each other.
 
 A place where a recording starts (`engine/place.go`) is a line of the running
 order whose path is a remark for other programs, with the name and the folder in
-it. So playlists, copying and the schedule carry it as they carry a song.
+it. So is a place where the recording stops, without them. So playlists, copying and the schedule carry it as they carry a song.
 
 Not everybody who runs a show is at home with computers. So the window shows
 only the most important buttons (SIMPLE in `sona_broadcast/keys.py`); the menus

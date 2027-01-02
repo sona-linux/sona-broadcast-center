@@ -646,7 +646,10 @@ class Window(Gtk.ApplicationWindow):
         if e is None:
             return
         if e.get("record"):
-            self.record_here(e)
+            if e["record"].get("stop"):
+                self.say(words.why("record-stops-here"))
+            else:
+                self.record_here(e)
         elif not self.air.get("line"):
             self.engine.ask("play", self.answered(), line=e["id"])
         elif e["id"] == self.air["line"]:
@@ -839,7 +842,18 @@ class Window(Gtk.ApplicationWindow):
 
     def act_record_here(self):
         here = self.line(self.order_list.current())
-        self.record_here(here if here and here.get("record") else None, here)
+        edit = here and here.get("record") and not here["record"].get("stop")
+        self.record_here(here if edit else None, here)
+
+    def act_record_stop_here(self):
+        here = self.line(self.order_list.current())
+
+        def done(a):
+            at = next((i for i, e in enumerate(self.order) if e["id"] == a["first"]), 0)
+            self.order_list.go(a["first"])
+            self.both("Added. The recording stops " + (f"after {self.order[at - 1]['title']}." if at else "there."))
+        self.engine.ask("record-here", self.answered(lambda a: self.after_order(lambda: done(a))), settings={"stop": True},
+                        after=here["id"] if here else 0)
 
     def record_here(self, place, here=None):
         """A place where a recording starts: another name for one, or a new one
@@ -965,7 +979,8 @@ class Window(Gtk.ApplicationWindow):
         if e is None:
             return
         if not words.is_song(e):
-            self.say(words.why("record-here" if e.get("record") else "talk-break"))
+            self.say(words.why("talk-break" if not e.get("record") else
+                               "record-stops-here" if e["record"].get("stop") else "record-here"))
             return
         number = dialogs.key(self, e["title"], dialogs.jingle_lines(self.jingles, ()))
         if number:

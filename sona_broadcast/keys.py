@@ -73,6 +73,8 @@ ACTIONS = [
     Action("record_here", "Start _recording here", ["Control+Shift+R"], "", "order",
            "Puts a place before the selected song where a recording starts by itself. You choose its name and its folder. "
            "Enter on that place changes them."),
+    Action("record_stop_here", "Stop re_cording here", ["Control+Shift+F"], "", "order",
+           "Puts a place after the selected song where the recording stops by itself."),
     Action("paste", "_Paste", ["Control+V"], "", "order",
            "Adds the songs, folders or playlists you copied in the file manager after the selected song, or puts the "
            "songs there that you copied or cut here. In the jingles: puts a copied sound on the selected key."),
@@ -113,12 +115,12 @@ BY_NAME = {a.name: a for a in ACTIONS}
 MENUS = [("_Show", "show"), ("S_ong", "song"), ("_Running order", "order"), ("_Jingles", "jingle"), ("_Help", "rest")]
 
 # The buttons that are there until somebody asks for all of them.
-SIMPLE = {"broadcast", "record", "talk", "talk_break", "record_here", "next", "stop", "microphone", "play", "remove", "add", "paste", "jingle", "choose_jingle",
+SIMPLE = {"broadcast", "record", "talk", "talk_break", "record_here", "record_stop_here", "next", "stop", "microphone", "play", "remove", "add", "paste", "jingle", "choose_jingle",
           "settings", "station", "schedule", "all_buttons", "help", "close"}
 
 # Keys that do not repeat while they are held down.
 ONCE = {"broadcast", "record", "talk", "station", "all_buttons", "next", "stop", "stop_now", "automatic", "microphone", "play", "play_now", "jingle", "listen", "listen_end",
-        "clear", "copy", "pick_up", "paste", "talk_break", "record_here", "undo", "choose_jingle", "to_key", "close", "help", "settings", "schedule", "schedule_use", "mute", "progress"}
+        "clear", "copy", "pick_up", "paste", "talk_break", "record_here", "record_stop_here", "undo", "choose_jingle", "to_key", "close", "help", "settings", "schedule", "schedule_use", "mute", "progress"}
 
 NAMES = {"space": "Space", "MenuKB": "Menu", "Return": "Enter", "KP_Enter": "Enter", "ISO_Enter": "Enter", "comma": "Comma",
          "KP_Delete": "Delete", "KP_Up": "Up", "KP_Down": "Down", "KP_Left": "Left",
@@ -188,8 +190,9 @@ order, and you go on adding songs and talk breaks as usual. Enter on that place 
 takes it out, and it is saved with the playlist. When the show gets there, the song before it plays to its end, the \
 recording starts, and the next song follows. Its cue sheet has the same name and is in the same folder. Without a name \
 it is called after the day and the time. When there is a recording with that name already, the new one gets a number, \
-such as "Friday show (2)". A recording that runs already ends there, and the new one goes on without a gap. Control+R \
-ends the recording: it does not end by itself when the playlist is over.
+such as "Friday show (2)". A recording that runs already ends there, and the new one goes on without a gap.
+To end it by itself too, go to the last song that belongs into it and press Control+Shift+F. Then "Stop recording" \
+stands after that song. Without that, a recording goes on when the playlist is over, until you press Control+R.
 Each recording has a cue sheet beside it, a small file that ends in .cue and says which song began when. Add a recording \
 here as you add a song: while it plays, or while you listen to it ahead with Control+L, each title is said as its song \
 begins, and Control+I says which one it is. A recording and its cue sheet find each other also when you move one of them \

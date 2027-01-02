@@ -12,7 +12,7 @@ import (
 // here adds a place where a recording starts.
 func (r *rig) here(name, folder string, before int64) int64 {
 	r.t.Helper()
-	b, _ := json.Marshal(RecordHere{name, folder})
+	b, _ := json.Marshal(RecordHere{Name: name, Folder: folder})
 	return int64(r.must(request{Do: "record-here", Settings: b, Before: before})["first"].(float64))
 }
 
@@ -152,6 +152,121 @@ func lastLine(r *rig) int64 {
 	return 0
 }
 
+// After the song before it the recording stops, also when nothing follows, and
+// when each song is started by hand.
+func TestARecordingStops(t *testing.T) {
+	dir := t.TempDir()
+	one, two := song(t, dir, "one", 3, 0.1, 0), song(t, dir, "two", 3, 0.3, 0)
+	start, stop := newPlace(RecordHere{Name: "x"}).Path, stopMark
+	for _, c := range []struct {
+		name  string
+		lines []string
+		hand  bool
+		want  string
+		secs  float64
+	}{
+		{"between songs", []string{start, one, stop, two}, false, "Start recording: x one Stop recording *two >", 3},
+		{"at the end", []string{start, one, stop}, false, "Start recording: x one Stop recording >", 3},
+		{"by hand", []string{start, one, stop, two}, true, "Start recording: x one Stop recording >two", 3},
+		{"stop and start", []string{start, one, stop, start, two}, false, "Start recording: x one Stop recording Start recording: x *two >", 3},
+		{"a missing song before it", []string{start, one, "gone", stop}, false, "Start recording: x one gone Stop recording >", 3},
+		{"nothing to stop", []string{one, stop, two}, false, "one Stop recording *two >", 0},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			r := newRig(t)
+			r.s.set.RecordFolder, r.s.automatic = t.TempDir(), !c.hand
+			for _, p := range c.lines {
+				if p == "gone" {
+					r.s.lines = append(r.s.lines, &Line{ID: r.s.newID(), Track: Track{Path: "/gone.wav", Title: "gone"}})
+					continue
+				}
+				r.must(request{Do: "add", Paths: []string{p}, After: lastLine(r)})
+			}
+			r.must(request{Do: "next"})
+			r.play(5)
+			r.order(c.want)
+			n := r.said("recorded")
+			if c.secs == 0 && len(n) != 0 || c.secs != 0 && (len(n) != 1 || n[0].Seconds < c.secs-0.1 || n[0].Seconds > c.secs+0.5) {
+				t.Error(n)
+			}
+		})
+	}
+}
+
+// A talk break at the end is recorded until the person is done.
+func TestARecordingStopsAfterTalking(t *testing.T) {
+	r := newRig(t)
+	r.s.set.RecordFolder = t.TempDir()
+	r.must(request{Do: "add", Paths: []string{newPlace(RecordHere{Name: "x"}).Path, "", stopMark}})
+	r.must(request{Do: "next"})
+	r.play(2)
+	if r.s.recorder == nil {
+		t.Fatal("the talk break is not recorded")
+	}
+	r.must(request{Do: "next"})
+	if r.s.recorder != nil {
+		t.Fatal("it is still recorded")
+	}
+	if a := r.ask(request{Do: "next"}); a["why"] != "end" {
+		t.Error(a)
+	}
+	r.play(0.2)
+}
+
+func TestStopPlacesAreKept(t *testing.T) {
+	r, dir := newRig(t), t.TempDir()
+	r.add(song(t, dir, "one", 3, 0.1, 0), song(t, dir, "two", 3, 0.1, 0))
+	r.must(request{Do: "record-here", Settings: []byte(`{"stop": true}`), After: r.line("one")})
+	r.order(">one Stop recording two")
+	list := filepath.Join(dir, "list.m3u8")
+	r.must(request{Do: "save", Path: list})
+	r.must(request{Do: "open", Path: list, Replace: true})
+	r.order(">one Stop recording two")
+	for _, do := range []string{"play", "listen"} {
+		if a := r.ask(request{Do: do, Line: r.line("Stop recording")}); a["why"] != "record-stops-here" {
+			t.Error(a)
+		}
+	}
+	if a := r.ask(request{Do: "record-here", Line: r.line("Stop recording"), Settings: []byte(`{"name": "x"}`)}); a["ok"] != false {
+		t.Error(a)
+	}
+	place := newPlace(RecordHere{Name: "x"}).Path
+	a := song(t, dir, "a", 3, 0.1, 0)
+	os.WriteFile(list, []byte(stopMark+"\n"+a+"\n"+place+"\n"), 0o644)
+	if got := names((&Entry{Paths: []string{list}, Take: takeAll, Mix: true}).choose(Library{})); got != "Start recording: x a Stop recording" {
+		t.Error(got)
+	}
+}
+
+// The next hour comes before the playlist is over: the recording stops all the
+// same, after the song that is playing.
+func TestARecordingOfAnHourStops(t *testing.T) {
+	r, dir := newRig(t), t.TempDir() // It is 8 PM.
+	r.s.set.RecordFolder = filepath.Join(dir, "recorded")
+	longSongs(t, filepath.Join(dir, "A"), 1000, "one", "two", "three", "four", "five")
+	r.plan(Entry{Name: "R", Take: takeHours, Paths: []string{filepath.Join(dir, "A")}})
+	r.play(1)
+	nine, _ := filepath.Glob(filepath.Join(r.s.playlistFolder, "*", "*December 26th, 2026 9*PM.m3u8"))
+	if len(nine) != 1 {
+		t.Fatal(playlists(t, r))
+	}
+	b, _ := os.ReadFile(nine[0])
+	os.WriteFile(nine[0], []byte(newPlace(RecordHere{Name: "Nine"}).Path+"\n"+string(b)+stopMark+"\n"), 0o644)
+	r.nextHour()
+	if r.s.recorder == nil {
+		t.Fatal("it is not recorded", r.titles())
+	}
+	r.nextHour()
+	if l := r.s.upNext(); l == nil || l.Record == nil || !l.Record.Stop {
+		t.Fatal("the place is lost", r.titles())
+	}
+	r.must(request{Do: "next"})
+	if r.s.recorder != nil || r.s.cur == nil {
+		t.Error("it is still recorded, or nothing plays")
+	}
+	r.play(0.2)
+}
+
 // The sound goes on by itself, so a moment passes until the song begins.
 func TestTheFirstTitle(t *testing.T) {
 	r, dir := newRig(t), t.TempDir()
@@ -201,7 +316,7 @@ func TestPlacesAreKept(t *testing.T) {
 	r, dir := newRig(t), t.TempDir()
 	r.add(song(t, dir, "one", 3, 0.1, 0))
 	id := r.here("a", dir, 0)
-	b, _ := json.Marshal(RecordHere{"b, \"c\" <d>", dir + "/new"})
+	b, _ := json.Marshal(RecordHere{Name: "b, \"c\" <d>", Folder: dir + "/new"})
 	r.must(request{Do: "record-here", Line: id, Settings: b})
 	r.order(`>one Start recording: b, "c" <d>`)
 	if a := r.ask(request{Do: "record-here", Line: r.line("one"), Settings: b}); a["ok"] != false {

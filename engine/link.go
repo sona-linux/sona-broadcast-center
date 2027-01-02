@@ -16,7 +16,7 @@ import (
 
 // Protocol goes up by one when the window and the engine would no longer
 // understand each other.
-const Protocol = 11
+const Protocol = 12
 
 // The window talks to the engine over a socket, one line of JSON for each
 // thing. It asks {"id": 1, "do": "next"} and is answered {"id": 1, "ok": true}
@@ -218,10 +218,11 @@ func init() {
 
 		// the show
 		"next": simple(func(s *Show, _ *request) reply {
-			if s.following() == nil || s.cur == nil && !s.goesOn() {
+			if s.cur != nil && s.following() == nil || s.cur == nil && !s.goesOn() {
 				return refused("end")
 			}
-			if !s.next(true) {
+			r := s.recorder
+			if !s.next(true) && (r == nil || s.recorder == r) { // Only the recording had to stop.
 				return refused("left-out") // Each was already said.
 			}
 			return reply{"ok": true}

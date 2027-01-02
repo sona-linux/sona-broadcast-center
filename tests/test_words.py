@@ -72,6 +72,8 @@ class Words(unittest.TestCase):
         self.assertEqual(words.line(dict(talk, state="played"), False), "Talk break, done")
         place = {"path": "#X", "title": "Start recording: Friday", "record": {"name": "Friday", "folder": ""}}
         self.assertEqual(words.line(place, True), "Next: Start recording: Friday")
+        stop = {"path": "#Y", "title": "Stop recording", "record": {"name": "", "folder": "", "stop": True}}
+        self.assertEqual(words.line(stop, False), "Stop recording")
         self.assertEqual(words.line(dict(place, state="played", at="2026-12-26T20:05:09Z"), False), "Start recording: Friday, done")
         self.assertEqual(words.line(SONG, True), "Next: One, A, 1:01")
         self.assertEqual(words.line(dict(SONG, missing=True), False), "Missing: One, A, 1:01")

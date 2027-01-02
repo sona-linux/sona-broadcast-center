@@ -80,8 +80,13 @@ a name, the recording is called after the day and the time. When there is one
 with that name already, the new one gets a number, such as "Friday show (2)".
 
 A recording that runs already ends at that place, and the new one goes on
-without a gap. Control+R ends the recording. It does not end by itself when the
-playlist is over.
+without a gap.
+
+To end the recording by itself too, go to the last song that belongs into it and
+press Control+Shift+F, or the button Stop recording here. Then "Stop recording"
+stands after that song. When that song is over, the recording ends, and the show
+goes on. Without that, a recording goes on when the playlist is over, until you
+press Control+R.
 
 ### Cue sheets
 

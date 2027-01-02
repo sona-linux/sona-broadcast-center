@@ -571,6 +571,9 @@ func openTrack(t *Track, from float64, bus Bus) (*Voice, error) {
 	if t.isBreak() {
 		return nil, errBreak
 	} else if t.Record != nil {
+		if t.Record.Stop {
+			return nil, errStop
+		}
 		return nil, errPlace
 	}
 	if st, err := os.Stat(t.Path); err != nil {
@@ -605,7 +608,8 @@ func (s *Show) onAir(p *Playing) {
 
 var (
 	errBreak = errors.New("talk-break")  // there is nothing to hear in it
-	errPlace = errors.New("record-here") // nor in this
+	errPlace = errors.New("record-here") // nor in these
+	errStop  = errors.New("record-stops-here")
 )
 
 // talkFor is how long a talk break may be silent, with the microphone closed,
@@ -680,15 +684,18 @@ func (s *Show) next(byHand bool) bool {
 		s.recordPassed(l)
 		s.leaveOut(l, err)
 	}
+	if s.cur == nil {
+		s.stopHere()
+	}
 	return false
 }
 
-// goesOn is whether anything is left when the person is done talking: a song, or
-// a talk break that is to be recorded.
+// goesOn is whether anything is left when the person is done talking: a song, a
+// talk break that is to be recorded, or the end of the recording.
 func (s *Show) goesOn() bool {
 	place := false
 	for _, l := range s.lines[s.pos:] {
-		if l.isSong() || place && l.isBreak() {
+		if l.isSong() || place && l.isBreak() || s.recorder != nil && l.Record != nil && l.Record.Stop {
 			return true
 		}
 		place = place || l.Record != nil
@@ -854,6 +861,7 @@ func (s *Show) ended(v *Voice) {
 	if v.played.Load() == 0 {
 		s.leaveOut(l, errNoSound)
 	}
+	s.stopHere()
 	if following := s.following(); following != nil && (s.automatic || following.isBreak()) && s.next(false) {
 		return
 	}
