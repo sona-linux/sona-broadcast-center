@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strconv"
+	"sync"
 	"sync/atomic"
 	"time"
 )
@@ -34,6 +35,8 @@ type Line struct {
 	State   string    `json:"state,omitempty"` // "", "air" or "played"
 	At      time.Time `json:"at,omitzero"`     // when it last went on the air
 	Missing bool      `json:"missing,omitempty"`
+	Hour    bool      `json:"hour,omitempty"` // from the playlist of an hour: see hours.go
+	due     time.Time // when the schedule wanted it
 }
 
 // Playing is a line and the voice that plays it.
@@ -41,6 +44,7 @@ type Playing struct {
 	line  *Line
 	voice *Voice
 	out   float64 // where its sound ends, in seconds; 0 while that is not known
+	parts Parts
 }
 
 // Listening is what the person hears ahead of the show, alone.
@@ -49,6 +53,7 @@ type Listening struct {
 	Line  int64 `json:"line,omitempty"`
 	Key   int   `json:"key,omitempty"`
 	voice *Voice
+	parts Parts
 }
 
 // Jingle is what is on one of the jingle keys.
@@ -73,6 +78,12 @@ type Note struct {
 	Seconds float64   `json:"seconds,omitempty"`
 	Output  string    `json:"output,omitempty"`
 	Station string    `json:"station,omitempty"`
+	File    string    `json:"file,omitempty"`
+	Entry   string    `json:"entry,omitempty"` // the name of a line of the schedule
+	Count   int       `json:"count,omitempty"`
+	Of      int       `json:"of,omitempty"`
+	Gone    int       `json:"gone,omitempty"`
+	At      time.Time `json:"at,omitzero"`
 	Still   bool      `json:"still,omitempty"` // another station has the show
 	Why     string    `json:"why,omitempty"`
 }
@@ -87,7 +98,7 @@ type before struct {
 // Show owns everything about the show. All of it runs on one loop (Run), so
 // nothing here needs a lock.
 type Show struct {
-	settingsFile, keptFile, passwordFile string
+	settingsFile, keptFile, passwordFile, scheduleFile string
 
 	set   Settings
 	mix   *Mixer
@@ -117,6 +128,11 @@ type Show struct {
 	micQuiet                      bool // it was already said that only silence comes from it
 	micAgain                      bool // it stopped, and was opened once more
 
+	progress struct { // the last progress beep
+		at    time.Time
+		voice *Voice
+		place float64 // in the song
+	}
 	endTold    *Voice    // the song whose end was already announced
 	quietSince time.Time // since when nothing followed the last song
 	outputs    map[string]*retry
@@ -126,6 +142,28 @@ type Show struct {
 	retryFirst time.Duration // how soon a station that is gone is tried again
 	titles     atomic.Int64  // goes up with each title, so that an old one is given up
 	newStream  bool
+
+	recorder  *Recorder      // while a recording runs
+	finishing sync.WaitGroup // recordings whose end is being written
+
+	schedule     []*Entry  // by the time of the day
+	scheduleSeen time.Time // until when it was looked at
+	newSchedule  bool
+
+	playlistFolder string       // where the playlists of the hours are
+	making         bool         // playlists are being made
+	makeAgain      bool         // look whether there are others to make
+	makeNumber     atomic.Int64 // goes up when what is being made is not wanted any more
+	madeUntil      time.Time
+	lastHour       time.Time     // the last one that came into the running order
+	resume         bool          // go into the hour that is running
+	sayEvery       time.Duration // how often it is said how far it has come
+
+	watched  map[int64]*watched // the folders of the rotations, by entry
+	scanning bool               // they are being read
+	scanned  time.Time
+	scanWait time.Duration
+	quiet    time.Duration // how long a new file has to be as it is
 
 	notes                                []Note
 	windows                              map[*client]bool
@@ -140,8 +178,10 @@ type Show struct {
 func NewShow(mix *Mixer, settingsFile, keptFile string) *Show {
 	return &Show{
 		settingsFile: settingsFile, keptFile: keptFile,
-		passwordFile: filepath.Join(filepath.Dir(settingsFile), "station-password.json"),
-		set:          defaults(), mix: mix, now: time.Now, automatic: true,
+		passwordFile:   filepath.Join(filepath.Dir(settingsFile), "station-password.json"),
+		scheduleFile:   filepath.Join(filepath.Dir(settingsFile), "schedule.json"),
+		playlistFolder: usualPlaylistFolder(), makeAgain: true, sayEvery: sayEvery, quiet: quiet,
+		set: defaults(), mix: mix, now: time.Now, automatic: true,
 		post: make(chan func(), 64), aside: func(work func()) { go work() },
 		jingles: map[int]*Jingle{}, ringing: map[int]*Voice{},
 		outputs: map[string]*retry{"monitor": {}, "cue": {}, "program": {}},
@@ -176,6 +216,7 @@ func (s *Show) Load() {
 		s.set = defaults()
 	}
 	s.takeOldStation(kept.Password)
+	s.loadSchedule()
 	s.set.tidy()
 	for _, l := range s.lines {
 		l.ID = s.newID()
@@ -190,6 +231,7 @@ func (s *Show) Load() {
 		}
 	}
 	s.mix.SetLevels(float32(s.set.UnderVoice/100), s.set.HearMic)
+	s.mix.Mute(s.set.Muted)
 }
 
 func (s *Show) newID() int64 {
@@ -224,6 +266,7 @@ func (s *Show) Run() {
 	}
 	last := slices.Collect(maps.Values(s.streams))
 	s.leaveAir()
+	s.recordStop()
 	enough := time.After(3 * time.Second)
 	for _, x := range last {
 		select {
@@ -231,6 +274,7 @@ func (s *Show) Run() {
 		case <-enough:
 		}
 	}
+	s.finishing.Wait() // ffmpeg gets recordEnding for it, and no more.
 	s.save()
 	s.mix.Shutdown()
 }
@@ -528,6 +572,7 @@ func (s *Show) onAir(p *Playing) {
 	s.ordered()
 	s.tell(Note{What: "started", Track: &p.line.Track, Next: s.nextTrack()})
 	s.titleNow()
+	s.findParts(p.line.Track, func(marks []Mark) { p.parts.marks = marks })
 	path, length := p.line.Path, p.line.Length
 	if length == 0 {
 		return
@@ -569,6 +614,7 @@ func (s *Show) talk() (talking bool, err error) {
 		return false, err // Then the music stays.
 	}
 	s.endSong()
+	s.mark(talkTitle, "", s.mix.Now())
 	return true, nil
 }
 
@@ -576,6 +622,7 @@ func (s *Show) talk() (talking bool, err error) {
 // until they want it.
 func (s *Show) takeBreak(l *Line) {
 	s.endSong()
+	s.mark(talkTitle, "", s.mix.Now())
 	l.State, l.At = "played", s.now()
 	s.pos = s.index(l) + 1
 	s.quietSince = time.Time{}
@@ -728,6 +775,12 @@ func (s *Show) heard() {
 }
 
 func (s *Show) started(v *Voice) {
+	defer func() {
+		if s.cur != nil && s.cur.voice == v {
+			t := &s.cur.line.Track
+			s.mark(t.Title, t.Artist, s.mix.StartOf(v))
+		}
+	}()
 	if s.armed != nil && s.armed.voice == v {
 		p := s.armed
 		s.armed = nil
@@ -842,6 +895,14 @@ func (s *Show) listen(what Listening, from float64) error {
 	s.listenStop()
 	what.voice = v
 	s.listening = &what
+	if what.parts.marks == nil {
+		now := s.listening
+		s.findParts(now.Track, func(marks []Mark) {
+			if s.listening != nil && s.listening.Path == now.Path {
+				s.listening.parts.marks = marks
+			}
+		})
+	}
 	s.mix.Dim(s.set.HearOn == s.set.ListenOn)
 	s.mix.Add(v)
 	s.newAir = true
@@ -976,7 +1037,11 @@ func (s *Show) tick() {
 	s.watchMic(now)
 	s.watchOutputs(now)
 	s.watchStream(now)
+	s.watchRecorder()
+	s.watchParts()
+	s.watchSchedule(now)
 	s.warn(now)
+	s.beepProgress(now)
 	if l := s.upNext(); l != s.nextSeen {
 		s.nextSeen = l
 		if l != nil && !l.isBreak() && s.cur != nil {
@@ -992,10 +1057,43 @@ func (s *Show) tick() {
 	if s.keep && now.Sub(s.kept) > time.Second {
 		s.save()
 	}
-	idle := s.cur == nil && len(s.ringing) == 0 && !s.micOn && len(s.streams) == 0
+	idle := s.cur == nil && len(s.ringing) == 0 && !s.micOn && len(s.streams) == 0 && s.recorder == nil && !s.scheduled()
 	if len(s.windows) == 0 && idle && now.Sub(s.aloneSince) > aloneFor {
 		s.over = true
 	}
+}
+
+// beepProgress lets the person hear that a song plays while they work in
+// another window, or have closed this one. The beeps rise with the song. When
+// nothing plays, or a song does not go on, there are none.
+func (s *Show) beepProgress(now time.Time) {
+	p := &s.progress
+	if !s.set.ProgressBeeps || s.cur == nil {
+		return
+	}
+	if since := now.Sub(p.at); since >= 0 && since < time.Duration(s.set.ProgressSeconds*float64(time.Second)) {
+		return
+	}
+	for c := range s.windows {
+		if c.front {
+			return
+		}
+	}
+	place := s.cur.voice.Position()
+	if p.voice == s.cur.voice && place == p.place {
+		return
+	}
+	p.at, p.voice, p.place = now, s.cur.voice, place
+	s.mix.Add(NewBeep(50, progressPitch(place, s.cur.line.Length), 0.12))
+}
+
+// progressPitch rises by three octaves from the beginning of a song to its end.
+// The end warning is two beeps of the same pitch, and louder.
+func progressPitch(place, length float64) float64 {
+	if length <= 0 {
+		return 440
+	}
+	return 220 * math.Pow(2, 3*min(max(place/length, 0), 1))
 }
 
 // endBeep is the pitch of the two beeps before the end of a song.

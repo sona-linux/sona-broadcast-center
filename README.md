@@ -25,6 +25,20 @@ a terminal: `sona add sona-broadcast-center`. Control+H in the window lists ever
 - Two short beeps, which only you hear, come 10 seconds before a song ends. The
   settings (Control+Comma) change that, from never to 2 minutes.
 
+## Leaving a stream alone
+
+Control+Shift+M mutes the show on this computer. Your stations, a recording and
+the output for the finished show still get everything. The same key lets you
+hear it again. It stays muted until then, also when the program was closed.
+
+While a song plays and you are in another window, or have closed this one, a
+quiet beep comes every 5 seconds. It is low at the beginning of a song and high
+at its end. No beeps mean that no song is playing. In the program's own window
+there are none. Only you hear them, also when the show is muted.
+
+Control+Shift+P switches these beeps off and on. The settings change how often
+they come, from every second to once a minute.
+
 ## On the air
 
 Control+B goes on air. The first time it asks for the address and the password
@@ -37,6 +51,90 @@ the same time. When one of them is cut, the others go on.
 The passwords are kept in a file that only you can read,
 `~/.config/sona-broadcast/station-password.json`. To see one, change the station
 and check "Show the password".
+
+## Recording
+
+Control+R records the show, and the same key ends the recording. The file has
+what listeners hear: the music, the jingles and your voice, never your screen
+reader or what you listen to ahead. You need not be on the air for it.
+
+Recordings go into the folder Sona Broadcasts in your music folder, named after
+the day and the time. The settings (Control+Comma) can choose another folder,
+MP3 or FLAC, and that every show is recorded by itself while you are on the air.
+A recording is never written over, and it can be played also when the computer
+lost its power in the middle.
+
+Each recording has a cue sheet beside it, a small file that ends in .cue. It says
+which song began when, and other players can read it too. Add a recording to the
+running order as you add a song: each title is said as its song begins, also
+while you listen ahead with Control+L, and Control+I says which one is playing.
+On the air, the station gets these titles too.
+
+A recording and its cue sheet find each other again when you move one of them or
+give it another name. They are looked for beside each other, where they were
+recorded, and in your whole music folder. You can also add the cue sheet itself.
+
+## The schedule
+
+Control+Shift+S opens the schedule: songs, folders and playlists that play by
+themselves, every day or on the days of the week you choose. Control+N adds an
+entry, Enter changes its time and everything else, Space switches it on or off,
+and Delete removes it.
+
+Each time, an entry can play:
+
+- everything in it;
+- one of its playlists, folders or songs, the next one each time;
+- some songs, as many as you say, going on where it stopped the last time.
+
+The songs can be mixed. With some songs each time, every song then comes once
+before any comes again. At most 500 songs come at one time; the rest follow the
+next time.
+
+An entry begins when the song that is playing ends, or at once, or at the end of
+the running order. Nobody is talked over: while your microphone is open, what
+waits for a song waits for you too, and Space starts it. The same is true when
+Automatic is off. "At once" always means at once. Control+Z takes out again what
+the schedule added. Talk breaks inside a playlist are left out.
+
+The schedule goes on when the window is closed. After the computer was
+restarted, open the program once. It plays the songs, and it does not go on air
+by itself.
+
+Every entry can also have a time of the year: only some months, or only from one
+date to another, every year. Outside of that time it does not play.
+
+### A rotation that fills every hour
+
+Control+Shift+N in the schedule makes a rotation. Add folders and playlists to
+it. One song comes from each of them in turn, until the hour is full.
+
+- It makes a playlist for each hour of the next day, and says so: "Generating
+  playlists". During a long run it says how many are ready. When fewer than 12
+  hours are left, it makes more.
+- A playlist is called, for example, "Saturday January 2nd, 2027 1:00 PM". They
+  are in the folder Sona Broadcast Playlists in your music folder, in a folder
+  with the name of the rotation.
+- At the top of the hour its playlist comes into the running order, in the place
+  of what is left of the hour before. Songs that you added yourself stay.
+- With every day and all day, it runs around the clock. You can also choose
+  some days, some hours, or a time of the year. Then it plays only then.
+- When two rotations have the same hour, the more special one plays. A rotation
+  for December comes before one for the whole year.
+- The folders are looked into all the time. When new songs or folders come into
+  one, or songs are gone, every rotation with that folder gets new playlists for
+  the hours to come, within about 2 minutes. The hour that is playing stays as
+  it is. A slow network folder can take longer.
+- You can change a playlist before its hour comes. Then it plays as you changed
+  it, and is not made anew.
+- Playlists are deleted when they are older than 7 days. The settings change the
+  number of days; 0 is never. Only playlists that the program made, and that
+  nobody changed, are deleted. Your own playlists are never touched.
+
+Control+Shift+D switches the whole schedule off, for a show with your own
+playlists, and on again. What the rotation still had in the running order goes
+out with it. While it is off, no playlists are made. When you switch it on, the
+missing ones are made, and it goes into the hour that is running.
 
 ## Songs from the file manager
 
