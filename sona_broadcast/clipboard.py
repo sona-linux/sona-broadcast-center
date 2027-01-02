@@ -64,7 +64,7 @@ class Clipboard:
     def put(self, paths, lines=(), cut=False, session=""):
         """Offers songs. lines are their numbers in the running order."""
         offers = {OURS: json.dumps({"paths": paths, "lines": list(lines), "cut": cut, "session": session}).encode()}
-        files = [p for p in paths if p]     # A talk break is no file.
+        files = [p for p in paths if os.path.isabs(p)]     # A talk break is no file.
         if not cut:
             addresses = [address(p) for p in files]
             offers[ADDRESSES] = "".join(a + "\r\n" for a in addresses).encode()

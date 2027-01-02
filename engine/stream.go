@@ -33,8 +33,9 @@ import (
 // Station is a place the show is sent to. The password is kept apart from it.
 type Station struct {
 	ID          int64  `json:"id"`
-	Use         bool   `json:"use"`  // it gets the show when the person goes on air
-	Name        string `json:"name"` // shown to listeners
+	Use         bool   `json:"use"`   // it gets the show when the person goes on air
+	Label       string `json:"label"` // what the person calls it, here only
+	Name        string `json:"name"`  // shown to listeners
 	Description string `json:"description"`
 	Host        string `json:"host"`
 	Port        int    `json:"port"`
@@ -60,7 +61,7 @@ var formats = map[string]format{
 
 func (st *Station) tidy() {
 	// A setting must not break out of its line in the request.
-	for _, f := range []*string{&st.Name, &st.Description, &st.Host, &st.Mount, &st.User} {
+	for _, f := range []*string{&st.Label, &st.Name, &st.Description, &st.Host, &st.Mount, &st.User} {
 		*f = strings.TrimSpace(strings.NewReplacer("\r", " ", "\n", " ").Replace(*f))
 	}
 	st.Host = strings.Trim(st.Host, "[]")
@@ -123,22 +124,25 @@ func streamReason(err error) string {
 
 const (
 	stationWait = 10 * time.Second // for an answer, and for the server to take sound
+	streamHolds = 10               // seconds of sound that wait for a slow network
 	retryFirst  = 2 * time.Second
 	retryMost   = time.Minute
 	steadyAfter = 10 * time.Second // a connection that held so long worked
 )
 
-// sink is a copy of the program for a stream. It holds ten seconds, for a
-// network that stalls. When it is full, sound is lost for the listeners, but
-// the show itself never waits.
+// sink is a copy of the program for a stream or a recording. It holds some
+// seconds, for a network or a disk that stalls. When it is full, sound is lost
+// there, but the show itself never waits.
 type sink struct {
 	blocks chan []byte
 	lost   atomic.Int64
+	from   int64 // the frame of the mixer that it begins with
 }
 
-func (m *Mixer) addSink() *sink {
-	k := &sink{blocks: make(chan []byte, 10*Rate/BlockFrames)}
+func (m *Mixer) addSink(secs int) *sink {
+	k := &sink{blocks: make(chan []byte, secs*Rate/BlockFrames)}
 	m.mu.Lock()
+	k.from = m.made
 	m.sinks = append(m.sinks, k)
 	m.mu.Unlock()
 	return k
@@ -305,7 +309,7 @@ func (s *Stream) once() (ran bool, err error) {
 	defer cmd.Wait()
 	defer cmd.Process.Kill()
 
-	k := s.mix.addSink()
+	k := s.mix.addSink(streamHolds)
 	defer s.mix.dropSink(k)
 	over := make(chan struct{})
 	defer close(over)
@@ -422,6 +426,9 @@ func (st *Station) key() string { return strconv.FormatInt(st.ID, 10) }
 
 // called is what the person knows it by.
 func (st *Station) called() string {
+	if st.Label != "" {
+		return st.Label
+	}
 	if st.Name != "" {
 		return st.Name
 	}
@@ -478,6 +485,11 @@ func (s *Show) goOnAir() error {
 			err = nil
 		}
 	}
+	if err == nil && s.set.RecordOnAir && s.recorder == nil {
+		if e := s.record(true); e != nil {
+			s.tell(Note{What: "record-failed", Why: reason(e), Urgent: true})
+		}
+	}
 	if err != nil && len(without) > 0 {
 		return errNoPassword
 	}
@@ -485,6 +497,35 @@ func (s *Show) goOnAir() error {
 		s.tell(Note{What: "stream-refused", Why: errNoPassword.Error(), Station: st.called(), Still: true, Urgent: true})
 	}
 	return err
+}
+
+// allUsed stands for every station that is used, in Settings.ScheduleStation.
+const allUsed = -1
+
+// connectSchedule connects the schedule to the station that the person chose for
+// it, when it begins while nobody may be there. What is on the air already stays
+// so. It is not recorded as a broadcast of theirs: it can go on for months.
+// a is told which stations are connected now, and which had the show before.
+func (s *Show) connectSchedule(a reply) {
+	var now, before []string
+	id := s.set.ScheduleStation
+	if id == 0 || !s.scheduled() {
+		return
+	}
+	for i := range s.set.Stations {
+		st := &s.set.Stations[i]
+		switch {
+		case s.streams[st.ID] != nil:
+			before = append(before, st.called())
+		case id != st.ID && (id != allUsed || !st.Use):
+		case s.passwords[st.key()] == "":
+			s.tell(Note{What: "stream-refused", Why: errNoPassword.Error(), Station: st.called(), Still: len(s.streams) > 0, Urgent: true})
+		default:
+			s.connect(st)
+			now = append(now, st.called())
+		}
+	}
+	a["connecting"], a["connected"] = now, before
 }
 
 func (s *Show) connect(st *Station) {
@@ -571,6 +612,9 @@ func (s *Show) titleNow() {
 		return
 	}
 	t := s.cur.line.Track
+	if m := s.cur.parts.mark(); m != nil {
+		t.Title, t.Artist = m.Title, m.Artist
+	}
 	for _, x := range s.streams {
 		if x.state == "on" && formats[x.station.Format].titles {
 			s.aside(func() { x.sendTitle(t, func() bool { return s.titles.Load() == n }) })
@@ -615,7 +659,14 @@ func (s *Show) changeStation(r *request) reply {
 		}
 	}
 	st.tidy()
+	only := old != nil // another label: its listeners hear nothing of that
+	if only {
+		was := *old
+		was.Label = st.Label
+		only = was == st
+	}
 	if r.Password != nil && *r.Password != s.passwords[st.key()] {
+		only = false
 		was := s.passwords
 		s.passwords = maps.Clone(was)
 		s.passwords[st.key()] = *r.Password
@@ -629,9 +680,14 @@ func (s *Show) changeStation(r *request) reply {
 	} else {
 		s.set.Stations = append(s.set.Stations, st)
 	}
+	if x := s.streams[st.ID]; only && x != nil {
+		x.name = st.called()
+		s.stationsChanged()
+		return reply{"ok": true, "station": st.ID, "connecting": false}
+	}
 	onAir := len(s.streams) > 0
-	s.disconnect(st.ID)
-	connecting := onAir && st.Use && s.passwords[st.key()] != ""
+	// The schedule can be at a station that is not used otherwise.
+	connecting := (s.disconnect(st.ID) || onAir && st.Use) && s.passwords[st.key()] != ""
 	if connecting {
 		s.connect(&st)
 	}
@@ -665,6 +721,9 @@ func (s *Show) removeStation(st *Station, _ *request) reply {
 	id, key := st.ID, st.key()
 	s.disconnect(id)
 	s.set.Stations = slices.DeleteFunc(s.set.Stations, func(o Station) bool { return o.ID == id })
+	if s.set.ScheduleStation == id {
+		s.set.ScheduleStation = 0 // A new station can get this number.
+	}
 	s.stationsChanged()
 	if _, there := s.passwords[key]; there {
 		delete(s.passwords, key)
