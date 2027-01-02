@@ -83,6 +83,8 @@ type Note struct {
 	Count   int       `json:"count,omitempty"`
 	Of      int       `json:"of,omitempty"`
 	Gone    int       `json:"gone,omitempty"`
+	Bad     int       `json:"bad,omitempty"`   // songs that could not be read,
+	Names   []string  `json:"names,omitempty"` // and some of them
 	At      time.Time `json:"at,omitzero"`
 	Still   bool      `json:"still,omitempty"` // another station has the show
 	Why     string    `json:"why,omitempty"`
@@ -156,6 +158,9 @@ type Show struct {
 	makeNumber     atomic.Int64 // goes up when what is being made is not wanted any more
 	madeUntil      time.Time
 	lastHour       time.Time     // the last one that came into the running order
+	hourOf         int64         // the rotation whose playlist came last
+	loading        bool          // a playlist is being loaded
+	trouble        *trouble      // one that could not be
 	resume         bool          // go into the hour that is running
 	sayEvery       time.Duration // how often it is said how far it has come
 

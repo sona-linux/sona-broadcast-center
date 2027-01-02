@@ -30,6 +30,7 @@ type Entry struct {
 	Start  string   `json:"start"`  // see below
 
 	Until  int    `json:"until,omitempty"`  // for "hours": the minute of the day when it ends; the same as minute is 24 hours
+	Every  int    `json:"every,omitempty"`  // for "hours": a new playlist every so many hours; 0 is 1
 	Months []int  `json:"months,omitempty"` // 1 is January; none is all of them
 	From   string `json:"from,omitempty"`   // every year from this date, such as 12-01,
 	To     string `json:"to,omitempty"`     // to this one
@@ -87,8 +88,9 @@ func (e *Entry) tidy() error {
 	e.Until = min(max(e.Until, 0), 24*60) % (24 * 60)
 	if e.Take == takeHours {
 		e.Minute, e.Until = e.Minute/60*60, e.Until/60*60
+		e.Every = min(max(e.Every, 1), 24)
 	} else {
-		e.Until = 0
+		e.Until, e.Every = 0, 0
 	}
 	if err := e.tidyYear(); err != nil {
 		return err
@@ -252,14 +254,18 @@ func (s *Show) watchSchedule(now time.Time) {
 	}
 	s.watchFolders(now)
 	s.makePlaylists(now)
+	if s.trouble != nil && !s.loading && !now.Before(s.trouble.next) {
+		s.resumeHour()
+	}
 	if before.IsZero() || !now.After(before) {
 		return
 	}
 	type start struct {
 		e  *Entry
 		at time.Time
+		b  block // for a rotation
 	}
-	var starts []start
+	var begin []start
 	for _, e := range s.schedule {
 		if !e.On || e.Take == takeHours {
 			continue
@@ -273,35 +279,42 @@ func (s *Show) watchSchedule(now time.Time) {
 			s.tell(Note{What: "schedule-missed", Entry: e.Name, At: at, Urgent: true})
 			continue
 		}
-		starts = append(starts, start{e, at})
+		begin = append(begin, start{e: e, at: at})
 	}
 	// The hour comes last, after what else begins then, such as the news.
 	if hour := topOf(now); hour.After(before) && !hour.Equal(s.lastHour) {
-		if e := rotationAt(s.rotations(), hour); e != nil {
+		// In the middle of a playlist for some hours, only one that is not
+		// loaded yet comes.
+		if b := blockAt(s.rotations(), hour); b.e != nil && (b.at.Equal(hour) || s.hourOf != b.e.ID) {
+			e := b.e
 			s.lastHour = hour
 			if now.Sub(hour) > lateBy {
 				s.tell(Note{What: "schedule-missed", Entry: e.Name, At: hour, Urgent: true})
+				s.hourOf = 0 // The next hour goes into it.
 			} else {
-				starts = append(starts, start{e, hour})
+				begin = append(begin, start{e, hour, b})
 			}
 		}
 	}
-	if len(starts) == 0 {
+	if len(begin) == 0 {
 		return
 	}
 	// All of one moment together, so that they come in the order they have.
-	slices.SortStableFunc(starts, func(a, b start) int { return a.at.Compare(b.at) })
-	copies := make([]Entry, len(starts))
-	for i, x := range starts {
+	slices.SortStableFunc(begin, func(a, b start) int { return a.at.Compare(b.at) })
+	copies := make([]Entry, len(begin))
+	for i, x := range begin {
 		copies[i] = *x.e
 		copies[i].Played = slices.Clone(x.e.Played)
 	}
 	l, overlap := s.library(), s.set.Overlap
 	s.later(func() func() {
-		lines := make([][]*Line, len(copies))
+		lines, bad := make([][]*Line, len(copies)), make([]failures, len(copies))
 		for i := range copies {
 			if copies[i].Take == takeHours {
-				lines[i] = copies[i].load(l, starts[i].at, overlap)
+				b := &begin[i].b
+				b.e = &copies[i]
+				lines[i], bad[i] = b.load(l, overlap, s.loadTold(*b, true))
+				lines[i] = after(lines[i], begin[i].at.Sub(b.at))
 				continue
 			}
 			lines[i] = copies[i].choose(l)
@@ -311,19 +324,25 @@ func (s *Show) watchSchedule(now time.Time) {
 				c := &copies[i]
 				// It may have been changed or removed meanwhile.
 				if c.Take == takeHours {
+					if s.set.ScheduleOff || s.entry(c.ID) == nil {
+						continue
+					}
 					s.keepTurn(c)
+					s.hourLoaded(begin[i].b, lines[i], bad[i], begin[i].at)
+					continue
 				} else if e := s.entry(c.ID); e != nil {
 					e.Turn, e.Played = c.Turn, c.Played
 				}
-				s.bring(c, lines[i], starts[i].at)
+				s.bring(c, lines[i], begin[i].at, nil, bad[i])
 			}
 			s.saveSchedule()
 		}
 	})
 }
 
-// bring puts what an entry has chosen into the running order.
-func (s *Show) bring(e *Entry, lines []*Line, due time.Time) {
+// bring puts what an entry has chosen into the running order. b is the playlist
+// of a rotation.
+func (s *Show) bring(e *Entry, lines []*Line, due time.Time, b *block, bad failures) {
 	if len(lines) == 0 {
 		s.tell(Note{What: "schedule-empty", Entry: e.Name, Urgent: true})
 		return
@@ -350,9 +369,9 @@ func (s *Show) bring(e *Entry, lines []*Line, due time.Time) {
 	}
 	s.lines = slices.Insert(s.lines, at, lines...)
 	s.ordered()
-	n := Note{What: "scheduled", Entry: e.Name, Count: len(lines), Seconds: secs}
-	if e.Take == takeHours {
-		n.File = hourName(due)
+	n := Note{What: "scheduled", Entry: e.Name, Count: len(lines), Seconds: secs, Bad: len(bad.names), Names: bad.some()}
+	if b != nil {
+		n.File = hourName(b.at)
 	}
 	now := e.Start == startNow && !behind
 	first := s.cur == nil && s.automatic && !s.micOn && s.upNext() == lines[0]
@@ -410,6 +429,9 @@ func (s *Show) changedSchedule() {
 	s.saveSchedule()
 	s.makeAgain = true
 	s.makeNumber.Add(1)
+	if s.trouble != nil {
+		s.trouble.next = s.now() // It may be right now.
+	}
 }
 
 func (s *Show) sortSchedule() {

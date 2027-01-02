@@ -13,7 +13,7 @@ gi.require_version("Gdk", "3.0")
 gi.require_version("Gtk", "3.0")
 from gi.repository import Atk, Gdk, GLib, Gtk  # noqa: E402
 
-from . import keys, words  # noqa: E402
+from . import autostart, keys, words  # noqa: E402
 from .widgets import List, scrolled  # noqa: E402
 
 SOUNDS = ("mp3", "mp2", "flac", "ogg", "oga", "opus", "wav", "m4a", "m4b", "aac", "wma", "ape", "wv", "aiff", "aif")
@@ -427,8 +427,12 @@ class Schedule(Lines):
         self.on.connect("toggled", self.switched)
         for w in (rotation, made, self.on):
             row.pack_start(w, False, False, 0)
-        self.get_content_area().pack_start(row, False, False, 0)
-        row.show_all()
+        self.with_computer = Gtk.CheckButton(label="S_tart with the computer, and go on with the schedule if it is switched on",
+                                             use_underline=True, active=autostart.is_on())
+        self.with_computer.connect("toggled", lambda check: window.start_with_computer(check.get_active()))
+        for w in (row, self.with_computer):
+            self.get_content_area().pack_start(w, False, False, 0)
+            w.show_all()
 
     def switched(self, check):
         if check.get_active() == bool(self.owner.settings.get("schedule_off")):
@@ -451,7 +455,7 @@ class Schedule(Lines):
         self.on.set_active(not off)
         self.show_things(schedule, [(e["id"], words.entry(e)) for e in schedule], "The whole schedule is switched off. "
                          "Control+Shift+D switches it on." if off else (words.next_entry(schedule) or "Everything is switched off.") + " The schedule goes on when this "
-                         "program is closed. After the computer was restarted, open it once.")
+                         "program is closed." + ("" if autostart.is_on() else " After the computer was restarted, open it once."))
 
 
 def _source(path):
@@ -468,12 +472,13 @@ REPEATS = [("every", "Every day", range(7)), ("work", "Monday to Friday", range(
 TAKES = [("all", "Everything"), ("one", "One playlist, folder or song of the list, the next one each time"),
          ("songs", "Some songs, going on where it stopped the last time"),
          ("hours", "A new playlist for each hour, one song from each of the list in turn")]
+EVERY = [(1, "Every hour")] + [(n, f"Every {n} hours") for n in (2, 3, 4, 6, 8, 12, 24)]
 YEAR = [("all", "The whole year"), ("months", "Only in the months that are checked below"),
         ("dates", "Only from one date to another, every year")]
 STARTS = [("after", "When the song that is playing ends"), ("now", "At once, and what is playing fades out"),
           ("end", "At the end of the running order")]
 NEW_ENTRY = {"name": "", "minute": 360, "days": list(range(7)), "paths": [], "take": "all", "count": 10, "mix": False,
-             "start": "after", "until": 0, "months": [], "from": "", "to": ""}
+             "start": "after", "until": 0, "every": 1, "months": [], "from": "", "to": ""}
 ROTATION = dict(NEW_ENTRY, minute=0, take="hours", mix=True)
 
 
@@ -521,7 +526,7 @@ def entry(window, now=None, last=None, rotation=False):
     _row(grid, 9, "Last day, such as December _26", final)
     paths = list(now["paths"])
     sources = List("What is played")
-    frame = scrolled(sources, 90)
+    frame = scrolled(sources, 70)
     frame.set_vexpand(True)
     _row(grid, 10, "What is _played", frame)
     grid.get_child_at(0, 10).set_mnemonic_widget(sources)
@@ -538,9 +543,13 @@ def entry(window, now=None, last=None, rotation=False):
     count.set_activates_default(True)
     _row(grid, 13, "_How many songs each time", count)
     mix = Gtk.CheckButton(label="_Mix the songs", use_underline=True, active=now["mix"])
-    grid.attach(mix, 1, 14, 1, 1)
+    grid.attach(mix, 1, 15, 1, 1)
     start = _choice(STARTS, now["start"])
-    _row(grid, 15, "It _begins", start)
+    _row(grid, 16, "It _begins", start)
+    often = words.every(now)
+    often = _choice([(str(n), label) for n, label in EVERY + ([] if often in dict(EVERY) else [(often, f"Every {often} hours")])],
+                    str(often))
+    _row(grid, 14, "A new playlist e_very", often)
 
     def show(go=None):
         sources.fill([(p, _source(p)) for p in paths])
@@ -574,7 +583,7 @@ def entry(window, now=None, last=None, rotation=False):
         each, part = take.get_active_id() == "hours", year.get_active_id()
         for n, there in ((1, not each or not all_day.get_active()), (2, each), (3, each and not all_day.get_active()),
                          (5, repeat.get_active_id() == "some"), (7, part == "months"), (8, part == "dates"),
-                         (9, part == "dates"), (13, take.get_active_id() == "songs")):
+                         (9, part == "dates"), (13, take.get_active_id() == "songs"), (14, each)):
             for side in (0, 1):
                 w = grid.get_child_at(side, n)
                 if w:
@@ -629,7 +638,7 @@ def entry(window, now=None, last=None, rotation=False):
             continue
         got = {"name": name.get_text(), "minute": minute, "days": days, "paths": paths, "take": take.get_active_id(),
                "count": int(count.get_value()), "mix": mix.get_active(), "start": start.get_active_id(),
-               "until": end, "months": some, "from": dates[0], "to": dates[1]}
+               "until": end, "every": int(often.get_active_id()) if each else 1, "months": some, "from": dates[0], "to": dates[1]}
         break
     box.destroy()
     return got

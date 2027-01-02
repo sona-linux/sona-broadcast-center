@@ -189,7 +189,9 @@ choose. Control+N adds an entry, Enter changes its time and everything else, Spa
 removes it. An entry can play everything, or one of its playlists or folders in turn, or some songs each time, going on \
 where it stopped the last time. It can wait for the song that is playing, start at once, or go to the end of the \
 running order. While your microphone is open, what waits for a song waits for you too, and Space starts it. The schedule \
-goes on when this window is closed. After the computer was restarted, open this program once. The schedule plays the \
+goes on when this window is closed. After the computer was restarted, open this program once, or check "Start \
+with the computer" in the schedule: then it opens by itself, and goes on with the schedule if that is switched on. The \
+schedule plays the \
 songs; it does not connect you to your station.
 
 A rotation fills every hour by itself. In the schedule, Control+Shift+N makes one. Add your folders and playlists to \
@@ -205,7 +207,12 @@ The playlists are in the folder Sona Broadcast Playlists in your music folder, a
 Put new songs or folders into a folder of a rotation, and within about 2 minutes the playlists of the hours to come are \
 made again with them. The hour that is playing stays as it is, and so does a playlist that you changed.
 
-Control+Shift+D switches the whole schedule off, for a show with your own playlists, and on again. What the rotation had \
+A new playlist is made and loaded every hour. You can choose 2 to 24 hours for a rotation instead. At the end it is said \
+whether there were errors, and which songs could not be loaded. When nothing of a playlist can be loaded for 2 minutes, \
+the schedule is switched off, so that you can look what is wrong. What is in the running order plays on.
+
+Control+Shift+D switches the whole schedule off, for a show with your own playlists, and on again. Control+Delete \
+empties the running order for your own show. What the rotation had \
 in the running order goes out, and Control+Z brings it back. While it is off, no playlists are made. When it is on again, \
 they are made again, and it goes into the hour that is running.
 

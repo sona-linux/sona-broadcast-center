@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"hash/fnv"
+	"maps"
 	"math/rand/v2"
 	"os"
 	"path/filepath"
@@ -28,6 +29,8 @@ const (
 	madeMark      = "#SONA-GENERATED"
 	sayEvery      = 5 * time.Second  // how often it is said how far it has come
 	scanEvery     = 30 * time.Second // how often the folders of the rotations are looked into
+	loadAgain     = 20 * time.Second // a playlist that could not be loaded is tried again so soon,
+	loadFor       = 2 * time.Minute  // and for so long
 	quiet         = 20 * time.Second // a file that changed since then may still be on its way; less than scanEvery
 )
 
@@ -112,6 +115,45 @@ func rotationAt(all []*Entry, at time.Time) (best *Entry) {
 	return best
 }
 
+// block is a playlist of a rotation: when it begins, and for how many hours.
+type block struct {
+	e     *Entry
+	at    time.Time
+	hours int
+}
+
+func (e *Entry) every() int { return max(e.Every, 1) }
+
+// starts is whether a playlist begins with this hour: when the rotation does,
+// and then every so many hours. It counts the hours of the clock, so that a
+// playlist for 6 hours begins at the same times also when the clocks change.
+func starts(all []*Entry, at time.Time) bool {
+	e, before := rotationAt(all, at), at.Add(-time.Hour)
+	if e == nil || e.every() == 1 || rotationAt(all, before) != e {
+		return e != nil
+	}
+	place := func(at time.Time) int { return (at.Hour() - e.Minute/60 + 24) % 24 }
+	return place(at)/e.every() != place(before)/e.every() || place(at) < place(before)
+}
+
+// blockAt is the playlist that an hour belongs to; without a rotation its e is
+// nil.
+func blockAt(all []*Entry, at time.Time) block {
+	b := block{e: rotationAt(all, at), at: at}
+	if b.e == nil {
+		return b
+	}
+	for back := 0; back < 25 && !starts(all, b.at); back++ {
+		b.at = b.at.Add(-time.Hour)
+	}
+	for b.hours = 1; b.hours < 25; b.hours++ {
+		if next := b.at.Add(time.Duration(b.hours) * time.Hour); rotationAt(all, next) != b.e || starts(all, next) {
+			break
+		}
+	}
+	return b
+}
+
 var errDates = errors.New("bad-dates")
 
 // yearly reads a date of every year, such as 12-24. 2028 has a February 29.
@@ -155,6 +197,7 @@ type made struct {
 	what string
 	in   string // the songs that were in the folders then, as a number
 	hour time.Time
+	long int  // hours
 	same bool // nobody has changed it since
 }
 
@@ -171,20 +214,22 @@ func readMade(path string) (m made, there bool) {
 	if !ok || !ok2 {
 		return m, true
 	}
-	if n, _ := fmt.Sscan(string(line), &m.id, &m.what, &m.in, &hour, &sum); n != 5 {
+	m.long = 1 // The first ones did not say it.
+	if n, _ := fmt.Sscan(string(line), &m.id, &m.what, &m.in, &hour, &sum, &m.long); n < 5 {
 		return made{}, true
 	}
 	m.hour, m.same = time.Unix(hour, 0), sum == sumOf(songs)
 	return m, true
 }
 
-func writeMade(path string, e *Entry, at time.Time, tracks []*Track) error {
+func writeMade(path string, b block, tracks []*Track) error {
+	e, at := b.e, b.at
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return err
 	}
 	songs := bytes.TrimPrefix(playlistText(tracks), []byte("#EXTM3U\n"))
-	head := fmt.Sprintf("#EXTM3U\n#PLAYLIST:%s, %s\n%s %d %s %s %d %s\n", e.Name, hourName(at), madeMark, e.ID, e.what(),
-		e.in, at.Unix(), sumOf(songs))
+	head := fmt.Sprintf("#EXTM3U\n#PLAYLIST:%s, %s\n%s %d %s %s %d %s %d\n", e.Name, hourName(at), madeMark, e.ID, e.what(),
+		e.in, at.Unix(), sumOf(songs), b.hours)
 	return writeWhole(path, append([]byte(head), songs...), 0o644)
 }
 
@@ -202,10 +247,11 @@ func (e *Entry) fileFor(at time.Time) string {
 
 func exists(path string) bool { _, err := os.Lstat(path); return err == nil }
 
-// missing is whether the playlist of an hour has to be made, or made anew.
-func (e *Entry) missing(at time.Time) bool {
-	m, there := readMade(e.fileFor(at))
-	return !there || m.same && (m.id != e.ID || m.what != e.what() || e.in != "" && m.in != e.in)
+// missing is whether a playlist has to be made, or made anew.
+func (b block) missing() bool {
+	e := b.e
+	m, there := readMade(e.fileFor(b.at))
+	return !there || m.same && (m.long != b.hours || m.id != e.ID || m.what != e.what() || e.in != "" && m.in != e.in)
 }
 
 // ----- what is in the folders -----
@@ -433,11 +479,11 @@ func (m *maker) next(used map[string]bool) *Track {
 	return nil
 }
 
-// hour chooses songs until an hour is full. The last one may go over it.
-func (m *maker) hour() []*Track {
+// fill chooses songs until so many hours are full. The last one may go over it.
+func (m *maker) fill(hours int) []*Track {
 	var tracks []*Track
 	used := map[string]bool{}
-	for secs := 0.0; secs < 3600 && len(tracks) < scheduleMost; {
+	for secs := 0.0; secs < float64(hours*3600) && len(tracks) < hours*scheduleMost; {
 		t := m.next(used)
 		if t == nil {
 			break
@@ -453,30 +499,95 @@ func (m *maker) hour() []*Track {
 	return tracks
 }
 
-// write makes the playlist of an hour.
-func (m *maker) write(at time.Time) ([]*Track, error) {
-	tracks := m.hour()
+// write makes a playlist.
+func (m *maker) write(b block) ([]*Track, error) {
+	tracks := m.fill(b.hours)
 	if len(tracks) == 0 {
 		return nil, nil
 	}
-	path := m.e.fileFor(at)
-	err := writeMade(path, m.e, at, tracks)
+	path := m.e.fileFor(b.at)
+	err := writeMade(path, b, tracks)
 	if err != nil && strings.Contains(filepath.Base(path), ":") {
-		err = writeMade(filepath.Join(m.e.folder, strings.ReplaceAll(filepath.Base(path), ":", "-")), m.e, at, tracks)
+		err = writeMade(filepath.Join(m.e.folder, strings.ReplaceAll(filepath.Base(path), ":", "-")), b, tracks)
 	}
 	return tracks, err
 }
 
-// load gives the songs of an hour, from its playlist as it is now: the person
-// may have changed it. Without one it is made.
-func (e *Entry) load(l Library, at time.Time, overlap float64) []*Line {
-	if !e.missing(at) {
-		return found(l.inside(e.fileFor(at)))
+// failures are songs that could not be read.
+type failures struct {
+	names []string
+	why   string // of the first one, or why there is nothing at all
+}
+
+func (f *failures) add(path string) {
+	f.names = append(f.names, fileTitle(path))
+	if f.why == "" {
+		if _, err := os.Stat(path); err != nil {
+			f.why = reason(err)
+		} else {
+			f.why = "no-sound"
+		}
 	}
-	tracks, _ := newMaker(e, l, overlap).write(at) // Without a file it still plays.
-	var lines []*Line
+}
+
+// some is enough of the names to begin looking for what is wrong.
+func (f *failures) some() []string { return f.names[:min(len(f.names), 3)] }
+
+func (m *maker) failed() (f failures) {
+	for _, path := range slices.Sorted(maps.Keys(m.bad)) {
+		f.add(path)
+	}
+	if !slices.ContainsFunc(m.pools, func(p *pool) bool { return len(p.songs) > 0 }) {
+		f.why = "no-songs"
+	}
+	return f
+}
+
+// load gives the songs of a playlist as it is now: the person may have changed
+// it. Without one it is made. far is called to say how many have been read.
+func (b block) load(l Library, overlap float64, far func(n, of int)) (lines []*Line, f failures) {
+	if b.missing() {
+		m := newMaker(b.e, l, overlap)
+		tracks, _ := m.write(b) // Without a file it still plays.
+		for _, t := range tracks {
+			lines = append(lines, &Line{Track: *t})
+		}
+		return lines, m.failed()
+	}
+	tracks, err := l.playlist(b.e.fileFor(b.at))
+	var paths []string
 	for _, t := range tracks {
-		lines = append(lines, &Line{Track: *t})
+		if !t.isBreak() {
+			paths = append(paths, t.Path)
+		}
+	}
+	if err != nil {
+		f.why = reason(err)
+	} else if len(paths) == 0 {
+		f.why = "no-songs"
+	}
+	const part = 16
+	for at := 0; at < len(paths); at += part {
+		if at > 0 {
+			far(at, len(paths))
+		}
+		some := paths[at:min(at+part, len(paths))]
+		for i, t := range ProbeAll(some) {
+			if t == nil {
+				f.add(some[i])
+				continue
+			}
+			lines = append(lines, &Line{Track: *t})
+		}
+	}
+	return lines, f
+}
+
+// after leaves out the songs that would be over when so much time has gone.
+func after(lines []*Line, gone time.Duration) []*Line {
+	for over := gone.Seconds(); len(lines) > 1 && over >= lines[0].Length && lines[0].Length > 0; {
+		over -= lines[0].Length
+		lines = lines[1:]
 	}
 	return lines
 }
@@ -569,24 +680,21 @@ func (s *Show) makePlaylists(now time.Time) {
 	mine := s.makeNumber.Load()
 	root, days, overlap := s.playlistFolder, s.set.KeepPlaylists, s.set.Overlap
 	s.later(func() func() {
-		type hour struct {
-			e  *Entry
-			at time.Time
-		}
-		var need []hour
+		var need []block
 		wanted := map[string]bool{}
 		first := topOf(now)
 		until := first.Add((hoursAhead + 1) * time.Hour)
-		if !resume {
-			first = first.Add(time.Hour)
+		if b := blockAt(all, first); resume && b.e != nil && b.missing() {
+			need = append(need, b)
 		}
-		for at := first; at.Before(until); at = at.Add(time.Hour) {
-			if e := rotationAt(all, at); e != nil {
-				if e.missing(at) {
-					need = append(need, hour{e, at})
-				} else {
-					wanted[e.fileFor(at)] = true
-				}
+		for at := first.Add(time.Hour); at.Before(until); at = at.Add(time.Hour) {
+			if !starts(all, at) {
+				continue
+			}
+			if b := blockAt(all, at); b.missing() {
+				need = append(need, b)
+			} else {
+				wanted[b.e.fileFor(at)] = true
 			}
 		}
 		if len(need) > 0 {
@@ -609,12 +717,13 @@ func (s *Show) makePlaylists(now time.Time) {
 				makers[h.e] = newMaker(h.e, l, overlap)
 			}
 			var tracks []*Track
-			if tracks, trouble = makers[h.e].write(h.at); trouble != nil {
+			if tracks, trouble = makers[h.e].write(h); trouble != nil {
 				break
 			}
 			if len(tracks) == 0 {
 				empty[h.e] = true
-				s.post <- func() { s.tell(Note{What: "schedule-empty", Entry: h.e.Name, Urgent: true}) }
+				why := makers[h.e].failed().why
+				s.post <- func() { s.tell(Note{What: "schedule-empty", Entry: h.e.Name, Why: why, Urgent: true}) }
 				continue
 			}
 			wanted[h.e.fileFor(h.at)] = true
@@ -623,6 +732,13 @@ func (s *Show) makePlaylists(now time.Time) {
 		stopped := s.makeNumber.Load() != mine
 		if !stopped {
 			cleanUp(root, now, days, wanted)
+		}
+		var bad failures
+		for _, e := range all {
+			if m := makers[e]; m != nil {
+				f := m.failed()
+				bad.names = append(bad.names, f.names...)
+			}
 		}
 		return func() {
 			s.making = false
@@ -638,7 +754,7 @@ func (s *Show) makePlaylists(now time.Time) {
 				s.madeUntil = now.Add((hoursLeft + 1) * time.Hour) // again in an hour
 				s.tell(Note{What: "not-generated", Why: reason(trouble), Urgent: true})
 			case n > 0 && !stopped:
-				s.tell(Note{What: "generated", Count: n, At: until})
+				s.tell(Note{What: "generated", Count: n, At: until, Bad: len(bad.names), Names: bad.some()})
 			}
 			if resume && stopped {
 				s.resume = true
@@ -649,30 +765,110 @@ func (s *Show) makePlaylists(now time.Time) {
 	})
 }
 
-// resumeHour goes into the hour that is running, where it would be by now.
+// resumeHour goes into the playlist that is running, where it would be by now.
 func (s *Show) resumeHour() {
 	now := s.now()
-	at := topOf(now)
-	e := rotationAt(s.rotations(), at)
-	if e == nil {
+	b := blockAt(s.rotations(), topOf(now))
+	if b.e == nil {
+		s.trouble = nil
 		return
 	}
+	s.loadHour(b, now, s.trouble == nil)
+}
+
+// loadHour loads a playlist beside the loop. aloud is whether that is said.
+func (s *Show) loadHour(b block, now time.Time, aloud bool) {
 	l, overlap := s.library(), s.set.Overlap
+	s.loading = true
+	mine := s.makeNumber.Load()
 	s.later(func() func() {
-		lines := e.load(l, at, overlap)
-		for over := now.Sub(at).Seconds(); len(lines) > 1 && over >= lines[0].Length && lines[0].Length > 0; {
-			over -= lines[0].Length
-			lines = lines[1:]
-		}
+		lines, bad := b.load(l, overlap, s.loadTold(b, aloud))
+		lines = after(lines, now.Sub(b.at))
 		return func() {
-			if s.set.ScheduleOff || s.entry(e.ID) == nil {
+			s.loading = false
+			if s.set.ScheduleOff || s.entry(b.e.ID) == nil {
 				return
 			}
-			s.keepTurn(e)
+			if s.makeNumber.Load() != mine { // The schedule was changed meanwhile.
+				s.resumeHour()
+				return
+			}
+			s.keepTurn(b.e)
 			s.saveSchedule()
-			s.bring(e, lines, at)
+			s.hourLoaded(b, lines, bad, topOf(now))
 		}
 	})
+}
+
+// loadTold says that a playlist is loaded, and during a long one how far it is.
+// It gives what is called from beside the loop.
+func (s *Show) loadTold(b block, aloud bool) func(n, of int) {
+	if !aloud {
+		return func(int, int) {}
+	}
+	note := Note{What: "loading", Entry: b.e.Name, File: hourName(b.at)}
+	s.post <- func() { s.tell(note) }
+	said := time.Now()
+	return func(n, of int) {
+		if time.Since(said) > s.sayEvery {
+			said = time.Now()
+			far := note
+			far.Count, far.Of = n, of
+			s.post <- func() { s.tell(far) }
+		}
+	}
+}
+
+// trouble is a playlist of which nothing could be loaded.
+type trouble struct{ since, next time.Time }
+
+// hourLoaded brings a playlist into the running order. When there is nothing in
+// it, it is tried again for a while, as a drive or a network folder can come
+// late. Then the schedule is switched off, so that the person can look what is
+// wrong. What is in the running order plays on.
+func (s *Show) hourLoaded(b block, lines []*Line, bad failures, due time.Time) {
+	if len(lines) > 0 {
+		s.trouble, s.hourOf = nil, b.e.ID
+		s.bring(b.e, lines, due, &b, bad)
+		return
+	}
+	now := s.now()
+	n := Note{What: "load-failed", Entry: b.e.Name, File: hourName(b.at), Why: bad.why, Bad: len(bad.names),
+		Names: bad.some(), Urgent: true}
+	if s.trouble == nil {
+		s.trouble = &trouble{since: now}
+		s.tell(n)
+	}
+	s.trouble.next = now.Add(loadAgain)
+	if now.Sub(s.trouble.since) < loadFor {
+		return
+	}
+	s.switchSchedule(false)
+	n.What = "schedule-stopped"
+	s.tell(n)
+}
+
+func (s *Show) switchSchedule(on bool) {
+	s.set.ScheduleOff = !on
+	s.newSet, s.newSchedule = true, true
+	s.saveSettings()
+	s.scheduleSeen = s.now()
+	s.makeNumber.Add(1)
+	s.trouble, s.hourOf = nil, 0
+}
+
+// startSchedule is for when the program was started with the computer: what the
+// schedule has for this hour begins, as if it had been on all the time. It does
+// nothing while the schedule is switched off, or when something plays already.
+func (s *Show) startSchedule() reply {
+	if !s.scheduled() {
+		return reply{"ok": true, "on": false}
+	}
+	if s.cur == nil {
+		s.automatic, s.newAir, s.keep = true, true, true
+		s.makeAgain, s.resume = true, true
+	}
+	return reply{"ok": true, "on": true}
 }
 
 // dropHour takes out what is left of the hour before. What the person added
@@ -690,11 +886,7 @@ func (s *Show) useSchedule(on bool) reply {
 	if on != s.set.ScheduleOff {
 		return reply{"ok": true}
 	}
-	s.set.ScheduleOff = !on
-	s.newSet, s.newSchedule = true, true
-	s.saveSettings()
-	s.scheduleSeen = s.now()
-	s.makeNumber.Add(1)
+	s.switchSchedule(on)
 	a := reply{"ok": true}
 	if on {
 		s.makeAgain, s.resume = true, true

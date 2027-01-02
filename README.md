@@ -117,6 +117,14 @@ it. One song comes from each of them in turn, until the hour is full.
   with the name of the rotation.
 - At the top of the hour its playlist comes into the running order, in the place
   of what is left of the hour before. Songs that you added yourself stay.
+- "A new playlist every" says how often one is made and loaded: every hour, or
+  every 2, 3, 4, 6, 8, 12 or 24 hours, always at the top of the hour. One for 6
+  hours begins at midnight, 6 AM, noon and 6 PM.
+- When playlists are made or loaded, the message at the end says "No errors", or
+  how many songs could not be loaded, with some of their names. The others play.
+- When nothing of a playlist can be loaded, it is tried again for 2 minutes, as a
+  drive can come late. Then the whole schedule is switched off, and you hear why.
+  What is in the running order plays on. Put it right, and press Control+Shift+D.
 - With every day and all day, it runs around the clock. You can also choose
   some days, some hours, or a time of the year. Then it plays only then.
 - When two rotations have the same hour, the more special one plays. A rotation
@@ -134,7 +142,16 @@ it. One song comes from each of them in turn, until the hour is full.
 Control+Shift+D switches the whole schedule off, for a show with your own
 playlists, and on again. What the rotation still had in the running order goes
 out with it. While it is off, no playlists are made. When you switch it on, the
-missing ones are made, and it goes into the hour that is running.
+missing ones are made, and it goes into the hour that is running. What you do not
+want in the running order goes with Delete, and Control+Delete empties it. While
+the schedule is off, nothing comes back by itself.
+
+### Starting with the computer
+
+Check "Start with the computer" in the schedule (Control+Shift+S). Then this
+program opens when you are logged in. If the schedule is switched on, it goes
+into the hour that is running. If it is switched off, nothing plays by itself.
+It does not go on the air: Control+B does that.
 
 ## Songs from the file manager
 

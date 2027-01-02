@@ -171,7 +171,9 @@ class Schedule(unittest.TestCase):
         self.assertTrue(words.entry(dict(r, minute=1320, until=120, days=[4], months=[6, 7])).startswith(
             "10:00 PM to 2:00 AM, every Friday, only in June and July: All, "))
         self.assertIn("every day, only from December 1st to January 2nd: ", words.entry(dict(r, **{"from": "12-01", "to": "01-02"})))
+        self.assertIn(": All, a playlist every 6 hours, from 2", words.entry(dict(r, every=6)))
         now = datetime.datetime(2027, 1, 2, 13, 20)         # a Saturday
+        self.assertEqual(words.next_entry([dict(r, every=6)], now), "Next: All, today at 6:00 PM.")
         xmas = dict(r, name="Christmas", **{"from": "12-20", "to": "01-02"})
         for some, wanted in (
                 ([r], "Next: All, today at 2:00 PM."),
@@ -189,10 +191,23 @@ class Schedule(unittest.TestCase):
         self.assertEqual(words.note({"what": "folders-changed", "entry": "Station", "count": 2, "gone": 1})[1],
                          "Station: 2 new songs in the folders, 1 song gone.")
         self.assertEqual(words.note({"what": "folders-changed", "entry": "Station", "gone": 3})[1], "Station: 3 songs gone.")
-        self.assertEqual(words.note({"what": "generating", "of": 24})[1], "Generating playlists. 24 hours to fill.")
+        self.assertEqual(words.note({"what": "generating", "of": 24})[1], "Generating playlists. 24 to make.")
         self.assertEqual(words.note({"what": "generating", "count": 5, "of": 24})[1], "Generating playlists. 5 of 24 are ready.")
         self.assertIn("24 playlists generated. The schedule is ready until S", words.note(
             {"what": "generated", "count": 24, "at": "2027-01-02T13:00:00Z"})[1])
+        n = {"what": "generated", "count": 24, "at": "2027-01-02T13:00:00Z"}
+        self.assertTrue(words.note(n)[1].endswith(" No errors."))
+        self.assertTrue(words.note(dict(n, bad=5, names=["a", "b", "c"]))[1].endswith(
+            " 5 songs could not be loaded: a, b, c and 2 more."))
+        n = {"what": "loading", "entry": "R", "file": "Saturday January 2nd, 2027 1:00 PM"}
+        self.assertEqual(words.note(n)[1], "Loading the playlist Saturday January 2nd, 2027 1:00 PM.")
+        self.assertEqual(words.note(dict(n, count=16, of=90))[1], "Loading the playlist. 16 of 90 songs are ready.")
+        self.assertEqual(words.note(dict(n, what="load-failed", why="missing", bad=1, names=["a"]))[1],
+                         "Nothing of the playlist Saturday January 2nd, 2027 1:00 PM could be loaded. The file is not there. "
+                         "1 song could not be loaded: a. It is tried again for 2 minutes.")
+        self.assertIn("There are no songs in it. What is in", words.note(dict(n, what="schedule-stopped", why="no-songs"))[1])
+        self.assertEqual(words.note(dict(n, what="scheduled", count=3, seconds=600))[1],
+                         "From the schedule: R, 3 songs, 10 minutes. No errors.")
         self.assertIn("could not be written", words.note({"what": "not-generated", "why": "disk full"})[1])
         n = {"what": "scheduled", "entry": "Morning", "count": 3, "seconds": 600}
         self.assertEqual(words.note(n)[1], "From the schedule: Morning, 3 songs, 10 minutes.")

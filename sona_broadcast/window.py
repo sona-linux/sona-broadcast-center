@@ -13,7 +13,7 @@ gi.require_version("Gtk", "3.0")
 gi.require_version("Gdk", "3.0")
 from gi.repository import Gdk, Gio, GLib, Gtk  # noqa: E402
 
-from . import dialogs, keys, speech, words  # noqa: E402
+from . import autostart, dialogs, keys, speech, words  # noqa: E402
 from .clipboard import Clipboard  # noqa: E402
 from .engine import PROTOCOL, Engine  # noqa: E402
 from .widgets import Buttons, List, scrolled  # noqa: E402
@@ -23,7 +23,7 @@ SLOW = 1200             # milliseconds after which it is said that something tak
 
 
 class Window(Gtk.ApplicationWindow):
-    def __init__(self, app):
+    def __init__(self, app, with_computer=False):
         super().__init__(application=app, title="Sona Broadcast Center", default_width=980, default_height=720,
                          icon_name="sona-broadcast")
         self.order, self.position = [], 0
@@ -41,6 +41,7 @@ class Window(Gtk.ApplicationWindow):
         self.waiting = []               # for the next running order
         self.ready = False
         self.front = None               # whether the person is in this program, as the sound part knows it
+        self.with_computer = with_computer      # the schedule begins as soon as there is a sound part
         self.broken = []                # when the sound part went away
         self.session = f"{os.getpid()}-{time.time()}"
         self.board = Clipboard(self)
@@ -277,6 +278,11 @@ class Window(Gtk.ApplicationWindow):
                      "manager. Control+H is the help." + self.muted())
         else:
             self.say(f"{words.count(sum(1 for e in self.order[self.position:] if e['path']), 'song')} to come. Nothing is playing." + self.muted())
+        if self.with_computer:
+            self.with_computer = False
+            self.engine.ask("schedule-start", self.answered(lambda a: self.both(
+                "Started with the computer. The schedule is on." if a["on"] else
+                "Started with the computer. The schedule is not on, so nothing plays by itself.")))
 
     def told(self, event, message):
         what = message.get(event)
@@ -524,6 +530,15 @@ class Window(Gtk.ApplicationWindow):
                                                              if n else ""))
         self.engine.ask("schedule-use", self.answered(done), on=on)
 
+    def start_with_computer(self, on):
+        try:
+            autostart.switch(on)
+        except OSError as e:
+            self.say(f"That could not be saved: {e.strerror}")
+            return
+        self.show_schedule(self.schedule)
+        self.say("From now on it starts with the computer." if on else "It does not start with the computer any more.")
+
     def open_playlists(self):
         if not os.path.isdir(self.playlist_folder):
             self.say("No playlist was made yet.")
@@ -544,7 +559,7 @@ class Window(Gtk.ApplicationWindow):
         def added(a):
             # The schedule with the new line comes right after this answer.
             GLib.idle_add(lambda: self.schedule_list and self.schedule_list.show_new(a["entry"]) and False)
-            self.say("Added. " + words.next_entry([dict(got, on=True, name=got["name"] or "this entry")]))
+            self.say("Added. " + words.next_entry([dict(got, on=True, every=1, name=got["name"] or "this entry")]))
         self.engine.ask("entry", self.answered(added), settings=got)
 
     def entry_change(self, e):

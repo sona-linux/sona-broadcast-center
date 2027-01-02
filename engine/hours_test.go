@@ -133,15 +133,15 @@ func TestFillingAnHour(t *testing.T) {
 	}
 	// One of each folder in turn, until an hour is full, and on from there.
 	m := newMaker(e, Library{}, 0)
-	if got := title(m.hour()); got != "a1 b1 a2 b2 a3 b1 a1 b2" {
+	if got := title(m.fill(1)); got != "a1 b1 a2 b2 a3 b1 a1 b2" {
 		t.Error(got)
 	}
 	// A new maker goes on where the old one was.
-	if got := title(newMaker(e, Library{}, 0).hour()); got != "a2 b1 a3 b2 a1 b1 a2 b2" {
+	if got := title(newMaker(e, Library{}, 0).fill(1)); got != "a2 b1 a3 b2 a1 b1 a2 b2" {
 		t.Error(got)
 	}
 	// Songs that run into each other fill less.
-	if got := newMaker(e, Library{}, 100).hour(); len(got) < 10 {
+	if got := newMaker(e, Library{}, 100).fill(1); len(got) < 10 {
 		t.Error(title(got))
 	}
 	// Mixed: nothing twice in a row, and everything once before anything again.
@@ -162,7 +162,7 @@ func TestFillingAnHour(t *testing.T) {
 			t.Fatal(round)
 		}
 	}
-	if x := newMaker(&Entry{Paths: []string{filepath.Join(dir, "Empty")}}, Library{}, 0).hour(); len(x) != 0 {
+	if x := newMaker(&Entry{Paths: []string{filepath.Join(dir, "Empty")}}, Library{}, 0).fill(1); len(x) != 0 {
 		t.Error(x)
 	}
 }
@@ -477,5 +477,213 @@ func TestANewSongRightAway(t *testing.T) {
 	}
 	if n := r.said("folders-changed"); len(n) != 1 || n[0].Count != 1 {
 		t.Error(n)
+	}
+}
+
+// Every hour belongs to one playlist, and the playlists follow each other.
+func TestPlaylistsForSomeHours(t *testing.T) {
+	every := []int{0, 1, 2, 3, 4, 5, 6}
+	york, err := time.LoadLocation("America/New_York")
+	if err != nil {
+		t.Skip(err)
+	}
+	day := func(h int) time.Time { return time.Date(2027, 1, 6, h, 0, 0, 0, york) }
+	usual := func(n int) *Entry { return &Entry{ID: 1, On: true, Take: takeHours, Days: every, Every: n} }
+	news := &Entry{ID: 2, On: true, Take: takeHours, Days: every, Minute: 14 * 60, Until: 15 * 60, Every: 6}
+	text := func(all []*Entry, from, hours int) string {
+		out := ""
+		for h := range hours {
+			if at := day(from + h); starts(all, at) {
+				b := blockAt(all, at)
+				out += fmt.Sprintf("%d:%d+%d ", b.e.ID, at.Hour(), b.hours)
+			}
+		}
+		return strings.TrimSpace(out)
+	}
+	for _, x := range []struct {
+		all   []*Entry
+		hours int
+		want  string
+	}{
+		{[]*Entry{usual(6)}, 24, "1:0+6 1:6+6 1:12+6 1:18+6"},
+		{[]*Entry{usual(24)}, 48, "1:0+24 1:0+24"},
+		{[]*Entry{usual(6), news}, 24, "1:0+6 1:6+6 1:12+2 2:14+1 1:15+3 1:18+6"},
+		{[]*Entry{{ID: 3, On: true, Take: takeHours, Days: every, Minute: 6 * 60, Until: 11 * 60, Every: 2}}, 24, "3:6+2 3:8+2 3:10+1"},
+		{[]*Entry{{ID: 4, On: true, Take: takeHours, Days: []int{2}, Minute: 22 * 60, Until: 4 * 60, Every: 4}}, 48, "4:22+4 4:2+2"},
+	} {
+		if got := text(x.all, 0, x.hours); got != x.want {
+			t.Errorf("%s, and not %s", got, x.want)
+		}
+	}
+	// Also in the nights in which the clocks change.
+	for _, from := range []time.Time{time.Date(2027, 3, 13, 12, 0, 0, 0, york), time.Date(2027, 11, 6, 12, 0, 0, 0, york)} {
+		for n := 1; n <= 24; n++ {
+			all := []*Entry{usual(n), news}
+			for h := range 48 {
+				at := from.Add(time.Duration(h) * time.Hour)
+				b := blockAt(all, at)
+				end := b.at.Add(time.Duration(b.hours) * time.Hour)
+				if b.e == nil || at.Before(b.at) || !at.Before(end) || !starts(all, b.at) || !starts(all, end) {
+					t.Fatal(n, at, b)
+				}
+			}
+		}
+	}
+}
+
+// nextHour plays over the next full hour.
+func (r *rig) nextHour() {
+	now := r.s.now()
+	r.skip(topOf(now).Add(time.Hour - 4*time.Second).Sub(now))
+	r.play(6)
+}
+
+func TestLoadingEverySomeHours(t *testing.T) {
+	r, dir := newRig(t), t.TempDir() // It is 8 PM.
+	longSongs(t, filepath.Join(dir, "A"), 1000, "a1", "a2", "a3", "a4", "a5")
+	id := r.plan(Entry{Name: "R", Take: takeHours, Every: 6, Paths: []string{filepath.Join(dir, "A")}})
+	r.play(1)
+	if got := playlists(t, r); len(got) != 4 {
+		t.Fatal(got)
+	}
+	if n := r.said("generated"); len(n) != 1 || n[0].Count != 4 || n[0].Bad != 0 {
+		t.Error(n)
+	}
+	// At the next hour it goes into the one that began at 6 PM.
+	r.nextHour()
+	if n := r.said("scheduled"); len(n) != 1 || n[0].File != "Saturday December 26th, 2026 6:00 PM" || n[0].Count != 12 {
+		t.Error(n)
+	}
+	if n := r.said("loading"); len(n) < 1 || n[0].File != "Saturday December 26th, 2026 6:00 PM" {
+		t.Error(n)
+	}
+	r.said("")
+	for range 2 {
+		r.nextHour()
+	}
+	if n := r.said("loading"); len(n) != 0 {
+		t.Error("loaded in the middle", n)
+	}
+	r.nextHour()
+	if n := r.said("scheduled"); len(n) != 1 || n[0].File != "Sunday December 27th, 2026 12:00 AM" || n[0].Count != 22 {
+		t.Error(n)
+	}
+	// Another length: all of them are made anew.
+	r.said("")
+	r.must(request{Do: "entry", Entry: id, Settings: []byte(`{"every": 2}`)})
+	r.play(1)
+	if n := r.said("generated"); len(n) != 1 || n[0].Count != 12 {
+		t.Error(n)
+	}
+}
+
+func TestLoadingTrouble(t *testing.T) {
+	r, dir := newRig(t), t.TempDir()
+	a := filepath.Join(dir, "A")
+	longSongs(t, a, 1000, "a1", "a2", "a3", "a4", "a5")
+	r.plan(Entry{Name: "R", Take: takeHours, Paths: []string{a}})
+	r.play(1)
+	// A song that is gone, and one that is none: the others play.
+	nine := filepath.Join(r.s.playlistFolder, "R", "Saturday December 26th, 2026 9:00 PM.m3u8")
+	os.WriteFile(filepath.Join(dir, "broken.mp3"), []byte("no sound"), 0o644)
+	os.WriteFile(nine, []byte(fmt.Sprintf("#EXTM3U\n%s/gone.mp3\n%s/broken.mp3\n%s/a1.wav\n%s/a2.wav\n", dir, dir, a, a)), 0o644)
+	r.nextHour()
+	r.order("*a1 >a2")
+	if n := r.said("scheduled"); len(n) != 1 || n[0].Bad != 2 || strings.Join(n[0].Names, " ") != "gone broken" {
+		t.Error(n)
+	}
+	// The whole drive is gone: what is left plays on, and it is tried again.
+	r.s.watched, r.s.scanWait = nil, 24*time.Hour // not noticed before
+	r.s.scanned = r.s.now()
+	os.Rename(a, a+" away")
+	r.said("")
+	r.nextHour()
+	if n := r.said("load-failed"); len(n) != 1 || n[0].Why != "missing" || !n[0].Urgent {
+		t.Fatal(n)
+	}
+	r.order("*a1 >a2")
+	os.Rename(a+" away", a)
+	r.play(25)
+	if n := r.said("scheduled"); len(n) != 1 || r.s.trouble != nil || r.s.set.ScheduleOff {
+		t.Error(n)
+	}
+	// This time it does not come back. The schedule is switched off.
+	before := r.titles()
+	os.Rename(a, a+" away")
+	r.said("")
+	r.nextHour()
+	for range 7 {
+		r.skip(18 * time.Second)
+		r.play(3)
+	}
+	if n := r.said("load-failed"); len(n) != 1 {
+		t.Error(n)
+	}
+	n := r.said("schedule-stopped")
+	if len(n) != 1 || n[0].Entry != "R" || n[0].Why != "missing" || !r.s.set.ScheduleOff || r.s.cur == nil || r.titles() != before {
+		t.Fatal(n, r.titles(), before)
+	}
+	r.said("")
+	r.nextHour()
+	r.nextHour()
+	if n := r.said("loading"); len(n) != 0 {
+		t.Error("it goes on, and was stopped")
+	}
+	os.Rename(a+" away", a)
+	r.must(request{Do: "schedule-use", On: true})
+	r.play(1)
+	if n := r.said("scheduled"); len(n) != 1 || r.s.hourOf == 0 {
+		t.Error(n)
+	}
+	// Errors are said at the end of the making, too.
+	os.WriteFile(filepath.Join(a, "0 bad.mp3"), []byte("no sound"), 0o644)
+	r.said("")
+	r.plan(Entry{Name: "Two", Take: takeHours, Minute: 60, Until: 120, Paths: []string{a}, Days: []int{0, 1, 2, 3, 4, 5, 6}})
+	r.play(1)
+	if n := r.said("generated"); len(n) != 1 || n[0].Bad != 1 || n[0].Names[0] != "0 bad" {
+		t.Error(n)
+	}
+}
+
+// Started with the computer, the hour that is running begins, but only when the
+// schedule is on.
+func TestStartWithTheComputer(t *testing.T) {
+	r, dir := newRig(t), t.TempDir()
+	longSongs(t, filepath.Join(dir, "A"), 1000, "a1", "a2", "a3", "a4", "a5")
+	if a := r.must(request{Do: "schedule-start"}); a["on"] != false {
+		t.Error("an empty schedule is on")
+	}
+	r.plan(Entry{Name: "R", Take: takeHours, Paths: []string{filepath.Join(dir, "A")}})
+	r.must(request{Do: "schedule-use"})
+	r.skip(20 * time.Minute)
+	if a := r.must(request{Do: "schedule-start"}); a["on"] != false {
+		t.Error("the schedule is off, and it says on")
+	}
+	r.play(2)
+	if r.s.cur != nil || len(playlists(t, r)) != 0 {
+		t.Error("it plays, and the schedule is off")
+	}
+	// With the schedule off, the person has the running order for themselves.
+	r.add(song(t, dir, "own", 2, 0.1, 0))
+	r.must(request{Do: "clear"})
+	r.nextHour()
+	if len(r.s.lines) != 0 {
+		t.Error("something came back:", r.titles())
+	}
+	r.s.set.ScheduleOff = false // as it was when the computer was switched off
+	r.s.automatic = false
+	r.said("")
+	if a := r.must(request{Do: "schedule-start"}); a["on"] != true {
+		t.Error(a)
+	}
+	r.play(2)
+	if r.s.cur == nil || !r.s.automatic {
+		t.Error("nothing plays")
+	}
+	titles := r.titles()
+	r.must(request{Do: "schedule-start"})
+	r.play(2)
+	if r.titles() != titles {
+		t.Error("it was started twice")
 	}
 }

@@ -4,7 +4,7 @@ the real file manager (Caja).
     tests/private.sh python3 tests/window_test.py PROGRAM PART
 
 The parts can run at the same time: show, paste, jingles, crash, station,
-breaks, record, schedule, rotation, folders, mute. What the
+breaks, record, schedule, rotation, folders, mute, computer. What the
 window gives the screen reader to say is in a log; what is true is asked from
 the engine, as a second window would."""
 
@@ -620,7 +620,7 @@ def rotation(program):
     d.type("December 31st")
     d.key("alt+s")
     d.hears("Added. Next: Station, ")
-    d.hears("Generating playlists. 24 hours to fill.")
+    d.hears("Generating playlists. 24 to make.")
     d.hears("24 playlists generated. The schedule is ready until ")
     one = e.ask("hello")["schedule"][0]
     check((one["take"], one["minute"], one["days"], one["from"], one["to"], one["mix"], len(one["paths"])) ==
@@ -640,6 +640,7 @@ def rotation(program):
     d.key("ctrl+shift+d")
     d.hears("The schedule is switched on.")
     check(wait_for(lambda: e.ask("hello")["air"].get("line"), 10), "switched on, it goes into the hour that is running")
+    d.hears("Loading the playlist ")
     d.hears("From the schedule: Station, ")
     d.key("ctrl+shift+d")
     d.hears("went out of the running order") if len(e.ask("hello")["order"]["lines"]) > 1 else None
@@ -658,7 +659,7 @@ def folders(program):
     d.hears("24 playlists generated")
     folder("Soul/Album", ("new", 600))
     d.hears("Station: 1 new song in the folders.", 125)
-    d.hears("Generating playlists. 24 hours to fill.")
+    d.hears("Generating playlists. 24 to make.")
     d.hears("24 playlists generated")
     made = "/tmp/home/Music/Sona Broadcast Playlists/Station"
     texts = []
@@ -740,6 +741,56 @@ def mute(program):
     check(e.ask("hello")["air"].get("line"), "the song played all the time")
 
 
+def computer(program):
+    """Started with the computer: the schedule goes on when it is switched on,
+    and nothing plays when it is off."""
+    s, d, p, e = begin(program)
+    d.hears("The running order is empty")
+    folder("Soul", ("a", 1500), ("b", 1500), ("c", 1500))
+    e.ask("entry", settings={"name": "Station", "take": "hours", "every": 6, "days": list(range(7)), "paths": ["/tmp/Soul"]})
+    d.hears("4 playlists generated.")
+    d.key("ctrl+shift+s", wait=0.8)
+    d.key("alt+t")
+    d.hears("From now on it starts with the computer.")
+    with open("/tmp/home/config/autostart/sona-broadcast.desktop") as f:
+        command = next(x for x in f if x.startswith("Exec="))[5:].split()
+    check(command[0] == os.path.basename(program), "the file starts this program", command)
+
+    def restart(words_):
+        """All of it ends, as with the computer, and begins again."""
+        nonlocal p, e
+        p.terminate()       # first, or it starts the sound part again
+        p.wait(5)
+        e.ask("quit")
+        check(wait_for(lambda: not os.path.exists("/tmp/run/sona-broadcast.sock"), 5), "the sound part has ended")
+        p = start(program, *command[1:], log="window.log")
+        d.front("Sona Broadcast Center")
+        d.hears(words_)
+        e = Engine(None)
+        e.connect()
+    d.key("Escape", wait=0.3)
+    restart("Started with the computer. The schedule is on.")
+    d.hears("Loading the playlist ")
+    d.hears("From the schedule: Station, ")
+    check(wait_for(lambda: e.ask("hello")["air"].get("line"), 10), "the schedule plays")
+    # Off for a show of one's own: the running order can be emptied, and stays so.
+    d.key("ctrl+shift+d")
+    d.hears("The schedule is switched off.")
+    e.ask("add", paths=[song("own.flac", 400, 5, title="own")])
+    d.key("ctrl+Delete")
+    d.hears("Emptied.")
+    time.sleep(2)
+    now = e.ask("hello")
+    check([x["id"] for x in now["order"]["lines"]] == [now["air"].get("line")], "only the song that plays is left", now["order"])
+    restart("The schedule is not on, so nothing plays by itself.")
+    time.sleep(3)
+    check(not e.ask("hello")["air"].get("line"), "nothing plays")
+    d.key("ctrl+shift+s", wait=0.8)
+    d.key("alt+t")
+    d.hears("It does not start with the computer any more.")
+    check(not os.path.exists("/tmp/home/config/autostart/sona-broadcast.desktop"), "the file is gone")
+
+
 def engine_pid():
     for n in os.listdir("/proc"):
         if n.isdigit():
@@ -755,5 +806,5 @@ def engine_pid():
 if __name__ == "__main__":
     proved_private()
     {"show": show, "paste": paste, "jingles": jingles, "crash": crash, "station": station, "breaks": breaks,
-     "record": record, "schedule": schedule, "rotation": rotation, "folders": folders, "mute": mute}[sys.argv[2]](os.path.realpath(sys.argv[1]))
+     "record": record, "schedule": schedule, "rotation": rotation, "folders": folders, "mute": mute, "computer": computer}[sys.argv[2]](os.path.realpath(sys.argv[1]))
     end()

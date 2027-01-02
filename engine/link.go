@@ -16,7 +16,7 @@ import (
 
 // Protocol goes up by one when the window and the engine would no longer
 // understand each other.
-const Protocol = 9
+const Protocol = 10
 
 // The window talks to the engine over a socket, one line of JSON for each
 // thing. It asks {"id": 1, "do": "next"} and is answered {"id": 1, "ok": true}
@@ -284,6 +284,8 @@ func init() {
 		"entry-use":    withEntry((*Show).useEntry),
 		"entry-remove": withEntry((*Show).removeEntry),
 		"schedule-use": simple(func(s *Show, r *request) reply { return s.useSchedule(r.On) }), // all of it
+
+		"schedule-start": simple(func(s *Show, _ *request) reply { return s.startSchedule() }),
 
 		// the running order
 		"add": func(s *Show, _ *client, r *request, answer func(reply)) reply {
