@@ -144,6 +144,7 @@ func baseOf(name string) string {
 // search looks through a folder and all in it for a file that fits.
 func search(root string, fits func(path string) bool) (found string) {
 	n := 0
+	root += string(filepath.Separator) // also into a link to a folder
 	filepath.WalkDir(root, func(p string, e os.DirEntry, err error) error {
 		if n++; n > lookedAt {
 			return filepath.SkipAll
@@ -383,7 +384,11 @@ func (s *Show) findParts(t Track, take func(marks []Mark)) {
 		c := l.cueFor(&t)
 		return func() {
 			if c != nil {
-				take(c.Marks)
+				marks := c.Marks
+				if len(marks) > 0 && marks[0].Title == t.Title && marks[0].Artist == "" {
+					marks = marks[1:] // What comes before the first song has the name of the recording.
+				}
+				take(marks)
 			} else if t.Recording != "" {
 				s.tell(Note{What: "no-cue", Track: &t})
 			}

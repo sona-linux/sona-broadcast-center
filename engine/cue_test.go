@@ -201,3 +201,30 @@ func TestPlayingARecording(t *testing.T) {
 		t.Error("nobody said that the cue sheet is gone")
 	}
 }
+
+// Before its first song a recording has only its own name, which is said once.
+func TestARecordingWithNoSongYet(t *testing.T) {
+	r := newRig(t)
+	path := song(t, t.TempDir(), "Show", 3, 0.1, 0)
+	cue := CueSheet{File: filepath.Base(path), Marks: []Mark{{0, "Show", ""}, {1, "one", "A"}}}
+	os.WriteFile(cueOf(path), cue.text(), 0o644)
+	r.must(request{Do: "add", Paths: []string{path}})
+	r.must(request{Do: "next"})
+	r.play(2)
+	if n := r.said("part"); len(n) != 1 || n[0].Track.Title != "one" {
+		t.Error(n)
+	}
+}
+
+func TestSearchingInALink(t *testing.T) {
+	dir := t.TempDir()
+	real, link := filepath.Join(dir, "real"), filepath.Join(dir, "link")
+	os.Mkdir(real, 0o755)
+	os.WriteFile(filepath.Join(real, "1.cue"), nil, 0o644)
+	if err := os.Symlink(real, link); err != nil {
+		t.Fatal(err)
+	}
+	if got := search(link, func(p string) bool { return filepath.Ext(p) == ".cue" }); got != filepath.Join(link, "1.cue") {
+		t.Error(got)
+	}
+}
