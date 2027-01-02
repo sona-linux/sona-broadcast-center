@@ -48,7 +48,8 @@ computer's output.
    again by itself, and several stations at once. Still to come: a try with
    AzuraCast, and Shoutcast.
    Done when two test servers get the show, and get it again after a cut.
-4. Recording, with a cue sheet made by itself, and the play log.
+4. Recording, with a cue sheet made by itself, and the play log. Recording
+   works. Still to come: the cue sheet and the play log.
    Done when every song in the cue sheet starts where the recording has it.
 5. Callers from TeamTalk (Station has this).
    Done when a caller is on the air, and is not in what goes back to them.
@@ -78,6 +79,9 @@ Virtual Cables. It is tested with a real Icecast server (`tests/sound_test.py`,
 part "station", and the same part of the window test), not yet with AzuraCast or
 a station on the internet. In the window, "on the air" only means that the
 station has the show; what plays is called "playing".
+
+Recording (`engine/record.go`) takes the same copy of the program as a station
+does. ffmpeg writes the file, and finishes it also when the engine is killed.
 
 Not everybody who runs a show is at home with computers. So the window shows
 only the most important buttons (SIMPLE in `sona_broadcast/keys.py`); the menus

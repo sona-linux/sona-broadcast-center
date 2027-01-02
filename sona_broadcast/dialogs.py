@@ -131,7 +131,32 @@ NUMBERS = [     # the setting, its words, the highest value, the step
 ]
 
 
-def settings(window, now, devices):
+RECORDINGS = [("mp3-128", "MP3, 128 kilobits, small"), ("mp3-192", "MP3, 192 kilobits, good"),
+              ("mp3-320", "MP3, 320 kilobits, very good"), ("flac", "FLAC, loses nothing, large")]
+
+
+def _folder_button(window, folder, usual):
+    """A button that says the folder for recordings, and lets the person choose
+    another one. Its folder is in .folder; "" is the usual one."""
+    button = Gtk.Button()
+    button.folder = folder
+
+    def show():
+        button.set_label(button.folder or usual)
+        button.get_accessible().set_name(f"Folder for recordings: {button.folder or usual}")
+
+    def choose(_button):
+        got = files(window, "The folder for recordings", button.folder or usual, folder=True, several=False,
+                    button="_Choose")
+        if got:
+            button.folder = "" if got[0] == usual else got[0]
+            show()
+    button.connect("clicked", choose)
+    show()
+    return button
+
+
+def settings(window, now, devices, record_folder=""):
     """Changes the settings. Gives back the new ones, or None."""
     box, grid = _form(window, "Settings", "_Save")
     outputs, microphones = devices["outputs"], devices["microphones"]
@@ -163,6 +188,16 @@ def settings(window, now, devices):
         row += 1
     own = Gtk.CheckButton(label="Hear my _own voice in the headphones", use_underline=True, active=now["hear_mic"])
     grid.attach(own, 0, row, 2, 1)
+    where = _folder_button(box, now["record_folder"], record_folder)
+    _row(grid, row + 1, "_Recordings go into the folder", where)
+    kind = Gtk.ComboBoxText()
+    for name, label in RECORDINGS:
+        kind.append(name, label)
+    kind.set_active_id(now["record_as"])
+    _row(grid, row + 2, "_Kind of recording", kind)
+    each = Gtk.CheckButton(label="Record e_very show by itself while I am on the air", use_underline=True,
+                           active=now["record_on_air"])
+    grid.attach(each, 0, row + 3, 2, 1)
     box.show_all()
     choices["hear_on"].grab_focus()
     got = None
@@ -172,6 +207,7 @@ def settings(window, now, devices):
             number.update()     # what was typed and not yet taken
             got[name] = number.get_value()
         got["hear_mic"] = own.get_active()
+        got.update(record_folder=where.folder, record_as=kind.get_active_id(), record_on_air=each.get_active())
     box.destroy()
     return got
 

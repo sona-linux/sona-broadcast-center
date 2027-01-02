@@ -153,6 +153,12 @@ WHY = {
     "closed": "The connection was cut.",
     "encoder": "The sound could not be made ready for the station.",
     "talk-break": "That is a talk break. There is nothing to hear in it.",
+    "recording": "It is being recorded already.",
+    "not-recording": "Nothing is being recorded.",
+    "record-folder": "Nothing can be written in the folder for recordings. Control+Comma, the settings, can choose "
+                     "another one.",
+    "disk-full": "The disk is full.",
+    "recorder": "The recorder stopped.",
     "own-sound": "The computer uses its own sound as its microphone. Choose your microphone in the settings, "
                  "Control+Comma.",
 }
@@ -186,6 +192,21 @@ def stream(s):
     if s["state"] == "retrying":
         return f"You are OFF the air, and it is tried again. {why(next((o.get('why') for o in some if o.get('why')), None))}"
     return "You are not on the air."
+
+
+def recorded(n):
+    """What is said about a recording, by what happened."""
+    what = n["what"]
+    name = os.path.splitext(os.path.basename(n.get("file", "")))[0]
+    if what == "recording":
+        return "Recording."
+    if what == "recorded":
+        return (f"Recorded {length(n.get('seconds', 0))}. It is called {name}, in the folder "
+                f"{os.path.basename(os.path.dirname(n['file']))}.")
+    if what == "record-gaps":
+        return "The disk is too slow. Some of the sound is missing in the recording."
+    return f"It is NOT recorded{' any more' if name else ''}. {why(n.get('why'))}" + (
+        f" What was recorded until then is in {name}." if name else "")
 
 
 def both(names):
@@ -245,6 +266,8 @@ def note(n, automatic=True):
                  "stream-still": f"Still off the air. {because} It is tried again.",
                  "stream-refused": f"Not on the air at {at}. {because} Control+Shift+B opens your stations.",
                  "stream-losing": f"The internet is too slow. Listeners of {at} are missing some of the sound."}[what],) * 2
+    if what.startswith("record"):
+        return (recorded(n),) * 2
     if what == "listen-over":
         return "", ""
     if what == "mic-again":
