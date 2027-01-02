@@ -374,7 +374,11 @@ def record(program):
     check(sum(b - a for a, b in h.when(ONE, 0.01)) > h.length - 0.1, "the song is in it without a gap", h.when(ONE, 0.01))
     check(len(h.when(VOICE)) == 1, "and the voice", h.when(VOICE))
     check(not h.when(READER, 0.002), "never the screen reader", h.when(READER, 0.002))
-    check(not h.when(JINGLE, 0.002), "nor what the person listens to ahead", h.when(JINGLE, 0.002))
+    # The moment a voice begins or ends is a click, which has a little of every
+    # tone in it. What is listened to ahead would be there for a second.
+    edges = [x for stretch in h.when(VOICE) for x in stretch]
+    ahead = [(a, b) for a, b in h.when(JINGLE, 0.002) if not any(x - 0.05 < a and b < x + 0.05 for x in edges)]
+    check(not ahead, "nor what the person listens to ahead", (h.when(JINGLE, 0.002), edges))
     sheet = open(done["file"].replace(".flac", ".cue"), encoding="utf-8").read()
     check('TITLE "one"' in sheet and "INDEX 01 00:00:00" in sheet, "its cue sheet names the song", sheet)
     for kind in ("mp3-192", "flac"):
