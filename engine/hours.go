@@ -26,7 +26,9 @@ const (
 	hoursLeft     = 12    // and more are made when there are fewer than that
 	unknownLength = 210.0 // seconds, for a song that does not say how long it is
 	madeMark      = "#SONA-GENERATED"
-	sayEvery      = 5 * time.Second // how often it is said how far it has come
+	sayEvery      = 5 * time.Second  // how often it is said how far it has come
+	scanEvery     = 30 * time.Second // how often the folders of the rotations are looked into
+	quiet         = 20 * time.Second // a file that changed since then may still be on its way; less than scanEvery
 )
 
 // topOf is the beginning of the hour. It counts back from the moment itself, so
@@ -151,6 +153,7 @@ func (e *Entry) what() string {
 type made struct {
 	id   int64
 	what string
+	in   string // the songs that were in the folders then, as a number
 	hour time.Time
 	same bool // nobody has changed it since
 }
@@ -168,7 +171,7 @@ func readMade(path string) (m made, there bool) {
 	if !ok || !ok2 {
 		return m, true
 	}
-	if n, _ := fmt.Sscan(string(line), &m.id, &m.what, &hour, &sum); n != 4 {
+	if n, _ := fmt.Sscan(string(line), &m.id, &m.what, &m.in, &hour, &sum); n != 5 {
 		return made{}, true
 	}
 	m.hour, m.same = time.Unix(hour, 0), sum == sumOf(songs)
@@ -180,8 +183,8 @@ func writeMade(path string, e *Entry, at time.Time, tracks []*Track) error {
 		return err
 	}
 	songs := bytes.TrimPrefix(playlistText(tracks), []byte("#EXTM3U\n"))
-	head := fmt.Sprintf("#EXTM3U\n#PLAYLIST:%s, %s\n%s %d %s %d %s\n", e.Name, hourName(at), madeMark, e.ID, e.what(),
-		at.Unix(), sumOf(songs))
+	head := fmt.Sprintf("#EXTM3U\n#PLAYLIST:%s, %s\n%s %d %s %s %d %s\n", e.Name, hourName(at), madeMark, e.ID, e.what(),
+		e.in, at.Unix(), sumOf(songs))
 	return writeWhole(path, append([]byte(head), songs...), 0o644)
 }
 
@@ -202,7 +205,131 @@ func exists(path string) bool { _, err := os.Lstat(path); return err == nil }
 // missing is whether the playlist of an hour has to be made, or made anew.
 func (e *Entry) missing(at time.Time) bool {
 	m, there := readMade(e.fileFor(at))
-	return !there || m.same && (m.id != e.ID || m.what != e.what())
+	return !there || m.same && (m.id != e.ID || m.what != e.what() || e.in != "" && m.in != e.in)
+}
+
+// ----- what is in the folders -----
+
+// inside gives the songs in each folder and playlist of a rotation. A file that
+// is still being copied waits, unless there is nothing else.
+func (e *Entry) inside(l Library) [][]string {
+	all := make([][]string, len(e.Paths))
+	for i, path := range e.Paths {
+		songs := l.inside(path)
+		all[i] = slices.DeleteFunc(slices.Clone(songs), func(song string) bool {
+			if l.quiet == 0 {
+				return false
+			}
+			st, err := os.Stat(song)
+			if err != nil {
+				return false
+			}
+			age := time.Since(st.ModTime())
+			return age >= 0 && age < l.quiet
+		})
+		if len(all[i]) == 0 {
+			all[i] = songs
+		}
+	}
+	return all
+}
+
+func sumInside(in [][]string) string {
+	b, _ := json.Marshal(in)
+	return sumOf(b)
+}
+
+// watched is what was found in the folders of a rotation.
+type watched struct {
+	what  string          // of the entry
+	last  string          // the number of what was there the last time
+	in    string          // and of what the playlists are made from
+	songs map[string]bool // the same, or those of the first look
+}
+
+// watchFolders looks whether songs came into the folders of the rotations or
+// went out of them. Then the playlists of the hours to come are made anew. It
+// waits until two looks in a row find the same, so that a whole album that is
+// being copied is one change. This is done by looking, as a network folder
+// tells nobody when something changes in it.
+func (s *Show) watchFolders(now time.Time) {
+	if since := now.Sub(s.scanned); s.scanning || since >= 0 && since < s.scanWait {
+		return
+	}
+	all := slices.DeleteFunc(s.rotations(), func(e *Entry) bool { return !e.On })
+	if len(all) == 0 {
+		s.watched = nil
+		return
+	}
+	l := s.library()
+	s.scanning = true
+	s.later(func() func() {
+		began := time.Now()
+		found := make([][][]string, len(all))
+		for i, e := range all {
+			found[i] = e.inside(l)
+		}
+		// A slow disk or network has its rest: it is not read all the time.
+		wait := max(scanEvery, 20*time.Since(began))
+		return func() {
+			s.scanning, s.scanned, s.scanWait = false, s.now(), wait
+			before := s.watched
+			s.watched = map[int64]*watched{}
+			for i, e := range all {
+				if o := s.entry(e.ID); o == nil || o.what() != e.what() {
+					continue // It was changed meanwhile.
+				}
+				w := before[e.ID]
+				if w == nil || w.what != e.what() {
+					w = &watched{what: e.what()}
+				}
+				s.watched[e.ID] = w
+				s.foundInside(e, w, found[i])
+			}
+		}
+	})
+}
+
+func (s *Show) foundInside(e *Entry, w *watched, in [][]string) {
+	songs := map[string]bool{}
+	for i, some := range in {
+		for _, song := range some {
+			if song != e.Paths[i] || exists(song) { // A folder that is gone stands for itself.
+				songs[song] = true
+			}
+		}
+	}
+	if w.last == "" {
+		w.songs = songs // What comes after the first look is new.
+	}
+	sum := sumInside(in)
+	same := sum == w.last
+	w.last = sum
+	if !same || sum == w.in {
+		return
+	}
+	if len(songs) == 0 {
+		w.in = "" // What was made stays, until there are songs again.
+		return
+	}
+	if w.songs != nil {
+		added, gone := 0, 0
+		for song := range songs {
+			if !w.songs[song] {
+				added++
+			}
+		}
+		for song := range w.songs {
+			if !songs[song] {
+				gone++
+			}
+		}
+		if added+gone > 0 {
+			s.tell(Note{What: "folders-changed", Entry: e.Name, Count: added, Gone: gone})
+		}
+	}
+	w.in, w.songs = sum, songs
+	s.makeAgain = true
 }
 
 // ----- making one -----
@@ -229,9 +356,11 @@ type maker struct {
 func newMaker(e *Entry, l Library, overlap float64) *maker {
 	m := &maker{e: e, had: map[string]bool{}, bad: map[string]bool{}, known: map[string]*Track{}, overlap: overlap}
 	known := map[string]bool{}
-	for _, path := range e.Paths {
+	in := e.inside(l)
+	e.in = sumInside(in)
+	for i, path := range e.Paths {
 		p, times := &pool{path: path}, map[string]int{}
-		for _, song := range l.inside(path) {
+		for _, song := range in[i] {
 			times[song]++
 			mark := fmt.Sprintf("%d %s", times[song], song)
 			p.songs, p.marks = append(p.songs, song), append(p.marks, mark)
@@ -404,6 +533,9 @@ func (s *Show) rotations() (all []*Entry) {
 		}
 		names[strings.ToLower(name)] = true
 		c.folder = filepath.Join(s.playlistFolder, name)
+		if w := s.watched[e.ID]; w != nil && w.what == e.what() {
+			c.in = w.in
+		}
 		all = append(all, &c)
 	}
 	return all

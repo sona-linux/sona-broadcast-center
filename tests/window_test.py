@@ -4,7 +4,7 @@ the real file manager (Caja).
     tests/private.sh python3 tests/window_test.py PROGRAM PART
 
 The parts can run at the same time: show, paste, jingles, crash, station,
-breaks, record, schedule, rotation. What the
+breaks, record, schedule, rotation, folders. What the
 window gives the screen reader to say is in a log; what is true is asked from
 the engine, as a second window would."""
 
@@ -641,6 +641,26 @@ def rotation(program):
     p.terminate()
 
 
+def folders(program):
+    """New songs in a folder come into the playlists of its rotation."""
+    _s, d, p, e = begin(program)
+    d.hears("The running order is empty")
+    folder("Soul", ("a", 600), ("b", 600))
+    e.ask("entry", settings={"name": "Station", "take": "hours", "days": list(range(7)), "paths": ["/tmp/Soul"]})
+    d.hears("24 playlists generated")
+    folder("Soul/Album", ("new", 600))
+    d.hears("Station: 1 new song in the folders.", 125)
+    d.hears("Generating playlists. 24 hours to fill.")
+    d.hears("24 playlists generated")
+    made = "/tmp/home/Music/Sona Broadcast Playlists/Station"
+    texts = []
+    for name in os.listdir(made):
+        with open(f"{made}/{name}") as f:
+            texts.append(f.read())
+    check(len(texts) == 24 and all("/tmp/Soul/Album/new" in t for t in texts), "every hour to come has the new song", texts[:2])
+    p.terminate()
+
+
 def engine_pid():
     for n in os.listdir("/proc"):
         if n.isdigit():
@@ -656,5 +676,5 @@ def engine_pid():
 if __name__ == "__main__":
     proved_private()
     {"show": show, "paste": paste, "jingles": jingles, "crash": crash, "station": station, "breaks": breaks,
-     "record": record, "schedule": schedule, "rotation": rotation}[sys.argv[2]](os.path.realpath(sys.argv[1]))
+     "record": record, "schedule": schedule, "rotation": rotation, "folders": folders}[sys.argv[2]](os.path.realpath(sys.argv[1]))
     end()

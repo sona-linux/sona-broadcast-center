@@ -186,6 +186,9 @@ class Schedule(unittest.TestCase):
                          "Next: All, today at 1:00 AM.")
 
     def test_every_note_has_words(self):
+        self.assertEqual(words.note({"what": "folders-changed", "entry": "Station", "count": 2, "gone": 1})[1],
+                         "Station: 2 new songs in the folders, 1 song gone.")
+        self.assertEqual(words.note({"what": "folders-changed", "entry": "Station", "gone": 3})[1], "Station: 3 songs gone.")
         self.assertEqual(words.note({"what": "generating", "of": 24})[1], "Generating playlists. 24 hours to fill.")
         self.assertEqual(words.note({"what": "generating", "count": 5, "of": 24})[1], "Generating playlists. 5 of 24 are ready.")
         self.assertIn("24 playlists generated. The schedule is ready until S", words.note(

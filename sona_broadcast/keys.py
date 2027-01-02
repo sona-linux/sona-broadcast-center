@@ -197,6 +197,9 @@ have the same hour, the more special one plays: one for December comes before on
 The playlists are in the folder Sona Broadcast Playlists in your music folder, and you can change or delete them. After \
 7 days they are deleted. The settings change that. A playlist that you made or changed yourself is never deleted.
 
+Put new songs or folders into a folder of a rotation, and within about 2 minutes the playlists of the hours to come are \
+made again with them. The hour that is playing stays as it is, and so does a playlist that you changed.
+
 Control+Shift+D switches the whole schedule off, for a show with your own playlists, and on again. What the rotation had \
 in the running order goes out, and Control+Z brings it back. While it is off, no playlists are made. When it is on again, \
 they are made again, and it goes into the hour that is running.

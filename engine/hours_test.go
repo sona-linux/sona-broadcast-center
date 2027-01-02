@@ -353,3 +353,129 @@ func TestRotationTrouble(t *testing.T) {
 		t.Error("nothing plays")
 	}
 }
+
+// New songs in a folder come into the playlists that are made already.
+func TestNewSongsInAFolder(t *testing.T) {
+	r, dir := newRig(t), t.TempDir()
+	a, c := filepath.Join(dir, "A"), filepath.Join(dir, "C")
+	longSongs(t, a, 1000, "a1", "a2")
+	longSongs(t, c, 1000, "c1")
+	id := r.plan(Entry{Name: "R", Take: takeHours, Paths: []string{a}})
+	r.plan(Entry{Name: "Other", Take: takeHours, Minute: 300, Until: 360, Paths: []string{c}})
+	look := func() { // as often as it takes to be sure
+		for range 3 {
+			r.skip(scanEvery + time.Second)
+			r.play(0.2)
+		}
+	}
+	all := func() string {
+		text := ""
+		for _, p := range playlists(t, r) {
+			b, _ := os.ReadFile(filepath.Join(r.s.playlistFolder, p))
+			text += string(b)
+		}
+		return text
+	}
+	r.play(1)
+	r.said("")
+	look()
+	if len(r.said("generating"))+len(r.said("folders-changed")) != 0 {
+		t.Error("made anew, and nothing has changed")
+	}
+	mine := filepath.Join(r.s.playlistFolder, "R", "Saturday December 26th, 2026 10:00 PM.m3u8")
+	b, _ := os.ReadFile(mine)
+	b = append(b, []byte("/mine.mp3\n")...)
+	os.WriteFile(mine, b, 0o644)
+	// In a folder inside the folder, too.
+	longSongs(t, filepath.Join(a, "New album"), 1000, "n1", "n2")
+	look()
+	if n := r.said("folders-changed"); len(n) != 1 || n[0].Entry != "R" || n[0].Count != 2 || n[0].Gone != 0 {
+		t.Error(n)
+	}
+	if n := r.said("generated"); len(n) != 1 || n[0].Count != 22 { // not the other rotation's, and not the changed one
+		t.Error(n)
+	}
+	if text := all(); !strings.Contains(text, "n1") || !strings.Contains(text, "n2") {
+		t.Error(text)
+	}
+	if now, _ := os.ReadFile(mine); string(now) != string(b) {
+		t.Error("what the person changed was written over")
+	}
+	// A song that is still being copied waits.
+	r.said("")
+	r.s.quiet = time.Hour
+	old := time.Now().Add(-2 * time.Hour)
+	filepath.WalkDir(a, func(p string, _ os.DirEntry, _ error) error { return os.Chtimes(p, old, old) })
+	longSongs(t, a, 1000, "late")
+	look()
+	if n := r.said("folders-changed"); len(n) != 0 {
+		t.Error(n)
+	}
+	late, _ := filepath.Glob(filepath.Join(a, "late*"))
+	os.Chtimes(late[0], old, old)
+	look()
+	if n := r.said("folders-changed"); len(n) != 1 || n[0].Count != 1 {
+		t.Error(n)
+	}
+	// One that is gone is not played any more.
+	r.said("")
+	os.Remove(late[0])
+	look()
+	if n := r.said("folders-changed"); len(n) != 1 || n[0].Gone != 1 || n[0].Count != 0 {
+		t.Error(n)
+	}
+	if strings.Contains(all(), "late") {
+		t.Error("a song that is gone is still in a playlist")
+	}
+	// A disk that is not there: what was made stays. It comes back with more.
+	r.said("")
+	os.Rename(a, a+" away")
+	look()
+	if !strings.Contains(all(), "n1") || len(r.said("schedule-empty")) != 0 {
+		t.Error("the playlists of a disk that is away are gone")
+	}
+	longSongs(t, a+" away", 1000, "back")
+	os.Rename(a+" away", a)
+	r.s.quiet = 0
+	look()
+	if n := r.said("folders-changed"); len(n) != 1 || n[0].Count != 1 || !strings.Contains(all(), "back") {
+		t.Error(n)
+	}
+	// What came while the program was closed is found after the start.
+	longSongs(t, a, 1000, "closed")
+	r.s.watched = nil
+	look()
+	if !strings.Contains(all(), "closed") {
+		t.Error("new songs from before the start are not found")
+	}
+	// Not while the schedule is off; but when it is on again.
+	r.must(request{Do: "schedule-use"})
+	longSongs(t, a, 1000, "off")
+	r.said("")
+	look()
+	if len(r.said("folders-changed")) != 0 {
+		t.Error("looked while the schedule is off")
+	}
+	r.must(request{Do: "schedule-use", On: true})
+	look()
+	if !strings.Contains(all(), "off") {
+		t.Error("not found after it was switched on")
+	}
+	r.must(request{Do: "entry-remove", Entry: id})
+}
+
+// It is also said when a song comes right after the rotation was made.
+func TestANewSongRightAway(t *testing.T) {
+	r, dir := newRig(t), t.TempDir()
+	longSongs(t, dir, 1000, "a1")
+	r.plan(Entry{Name: "R", Take: takeHours, Paths: []string{dir}})
+	r.play(1)
+	longSongs(t, dir, 1000, "a2")
+	for range 3 {
+		r.skip(scanEvery + time.Second)
+		r.play(0.2)
+	}
+	if n := r.said("folders-changed"); len(n) != 1 || n[0].Count != 1 {
+		t.Error(n)
+	}
+}

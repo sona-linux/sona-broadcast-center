@@ -14,6 +14,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 	"unicode/utf8"
 )
 
@@ -171,10 +172,11 @@ func search(root string, fits func(path string) bool) (found string) {
 type Library struct {
 	index   string   // the file that keeps it
 	folders []string // where recordings go
+	quiet   time.Duration
 }
 
 func (s *Show) library() Library {
-	l := Library{index: filepath.Join(filepath.Dir(s.keptFile), "recordings.json")}
+	l := Library{quiet: s.quiet, index: filepath.Join(filepath.Dir(s.keptFile), "recordings.json")}
 	if s.set.RecordFolder != "" {
 		l.folders = append(l.folders, s.set.RecordFolder)
 	}

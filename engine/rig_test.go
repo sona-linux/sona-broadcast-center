@@ -59,7 +59,7 @@ func rigIn(t *testing.T) *rig {
 	r.s.now = func() time.Time { return start.Add(time.Duration(r.blocks) * BlockTime) }
 	r.s.aside = func(work func()) { work() }
 	r.s.aloneSince = start
-	r.s.playlistFolder, r.s.sayEvery = filepath.Join(dir, "playlists"), 0
+	r.s.playlistFolder, r.s.sayEvery, r.s.quiet = filepath.Join(dir, "playlists"), 0, 0
 	here, _ := net.Pipe()
 	r.window = &client{conn: here, out: make(chan []byte, 100000)}
 	r.s.windows[r.window] = true

@@ -107,6 +107,10 @@ it. One song comes from each of them in turn, until the hour is full.
   some days, some hours, or a time of the year. Then it plays only then.
 - When two rotations have the same hour, the more special one plays. A rotation
   for December comes before one for the whole year.
+- The folders are looked into all the time. When new songs or folders come into
+  one, or songs are gone, every rotation with that folder gets new playlists for
+  the hours to come, within about 2 minutes. The hour that is playing stays as
+  it is. A slow network folder can take longer.
 - You can change a playlist before its hour comes. Then it plays as you changed
   it, and is not made anew.
 - Playlists are deleted when they are older than 7 days. The settings change the

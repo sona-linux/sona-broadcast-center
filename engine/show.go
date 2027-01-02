@@ -82,6 +82,7 @@ type Note struct {
 	Entry   string    `json:"entry,omitempty"` // the name of a line of the schedule
 	Count   int       `json:"count,omitempty"`
 	Of      int       `json:"of,omitempty"`
+	Gone    int       `json:"gone,omitempty"`
 	At      time.Time `json:"at,omitzero"`
 	Still   bool      `json:"still,omitempty"` // another station has the show
 	Why     string    `json:"why,omitempty"`
@@ -153,6 +154,12 @@ type Show struct {
 	resume         bool          // go into the hour that is running
 	sayEvery       time.Duration // how often it is said how far it has come
 
+	watched  map[int64]*watched // the folders of the rotations, by entry
+	scanning bool               // they are being read
+	scanned  time.Time
+	scanWait time.Duration
+	quiet    time.Duration // how long a new file has to be as it is
+
 	notes                                []Note
 	windows                              map[*client]bool
 	aloneSince                           time.Time
@@ -168,7 +175,7 @@ func NewShow(mix *Mixer, settingsFile, keptFile string) *Show {
 		settingsFile: settingsFile, keptFile: keptFile,
 		passwordFile:   filepath.Join(filepath.Dir(settingsFile), "station-password.json"),
 		scheduleFile:   filepath.Join(filepath.Dir(settingsFile), "schedule.json"),
-		playlistFolder: usualPlaylistFolder(), makeAgain: true, sayEvery: sayEvery,
+		playlistFolder: usualPlaylistFolder(), makeAgain: true, sayEvery: sayEvery, quiet: quiet,
 		set: defaults(), mix: mix, now: time.Now, automatic: true,
 		post: make(chan func(), 64), aside: func(work func()) { go work() },
 		jingles: map[int]*Jingle{}, ringing: map[int]*Voice{},

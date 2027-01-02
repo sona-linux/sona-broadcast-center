@@ -419,6 +419,10 @@ def note(n, automatic=True):
     if what == "scheduled":
         words = f"From the schedule: {n['entry']}, {n['file'] + ', ' if n.get('file') else ''}{count(n['count'], 'song')}, {length(n.get('seconds', 0))}."
         return (words + (" Space starts it." if n.get("why") == "waits" else ""),) * 2
+    if what == "folders-changed":
+        new, gone = n.get("count", 0), n.get("gone", 0)
+        parts = ([f"{count(new, 'new song')} in the folders"] if new else []) + ([f"{count(gone, 'song')} gone"] if gone else [])
+        return (f"{n['entry']}: {', '.join(parts)}.",) * 2
     if what == "generating":
         return (f"Generating playlists. {n['count']} of {n['of']} are ready." if n.get("count") else
                 f"Generating playlists. {count(n['of'], 'hour')} to fill.",) * 2

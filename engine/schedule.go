@@ -38,6 +38,7 @@ type Entry struct {
 	Played []string `json:"played,omitempty"` // what came in this round, for "songs"
 	last   time.Time
 	folder string // where its playlists are, for "hours"
+	in     string // the number of the songs in its folders, for "hours"; empty when not known
 }
 
 // What an entry takes each time.
@@ -249,6 +250,7 @@ func (s *Show) watchSchedule(now time.Time) {
 	if s.set.ScheduleOff {
 		return
 	}
+	s.watchFolders(now)
 	s.makePlaylists(now)
 	if before.IsZero() || !now.After(before) {
 		return
