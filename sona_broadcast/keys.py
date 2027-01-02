@@ -36,6 +36,8 @@ ACTIONS = [
     Action("talk", "Tal_k", ["Control+Shift+T"], "", "show",
            "Your talk break, all on one key. First the music fades out and your microphone opens. Press it again when "
            "you are done: the microphone closes and the next song starts."),
+    Action("record", "_Record", ["Control+R"], "", "show",
+           "Records what listeners hear into a file, and ends the recording. You need not be on the air for it."),
     Action("time_left", "Time _left", ["Control+T"], "", "show", "How much of this song is left."),
     Action("status", "_What is going on", ["Control+I"], "", "show",
            "Whether you are on the air, what is playing, what comes next, and whether the microphone is open."),
@@ -84,6 +86,10 @@ ACTIONS = [
     # The rest
     Action("station", "_Your stations", ["Control+Shift+B"], "", "rest",
            "The list of stations your show can go to: add, change and remove them, and choose which ones are used."),
+    Action("schedule", "Sche_dule", ["Control+Shift+S"], "", "rest",
+           "Songs, folders and playlists that play by themselves, every day or on some days, at the time you choose."),
+    Action("schedule_use", "Switch the schedule _off", ["Control+Shift+D"], "", "rest",
+           "For a show with your own playlists. The same key switches it on again, and then playlists are made again."),
     Action("settings", "S_ettings", ["Control+Comma"], "", "rest",
            "The headphones, the microphone, how songs follow each other, and what is said."),
     Action("all_buttons", "Show all _buttons", ["Control+Shift+K"], "", "rest",
@@ -99,12 +105,12 @@ BY_NAME = {a.name: a for a in ACTIONS}
 MENUS = [("_Show", "show"), ("S_ong", "song"), ("_Running order", "order"), ("_Jingles", "jingle"), ("_Help", "rest")]
 
 # The buttons that are there until somebody asks for all of them.
-SIMPLE = {"broadcast", "talk", "talk_break", "next", "stop", "microphone", "play", "remove", "add", "paste", "jingle", "choose_jingle",
-          "settings", "station", "all_buttons", "help", "close"}
+SIMPLE = {"broadcast", "record", "talk", "talk_break", "next", "stop", "microphone", "play", "remove", "add", "paste", "jingle", "choose_jingle",
+          "settings", "station", "schedule", "all_buttons", "help", "close"}
 
 # Keys that do not repeat while they are held down.
-ONCE = {"broadcast", "talk", "station", "all_buttons", "next", "stop", "stop_now", "automatic", "microphone", "play", "play_now", "jingle", "listen", "listen_end",
-        "clear", "copy", "pick_up", "paste", "talk_break", "undo", "choose_jingle", "to_key", "close", "help", "settings"}
+ONCE = {"broadcast", "record", "talk", "station", "all_buttons", "next", "stop", "stop_now", "automatic", "microphone", "play", "play_now", "jingle", "listen", "listen_end",
+        "clear", "copy", "pick_up", "paste", "talk_break", "undo", "choose_jingle", "to_key", "close", "help", "settings", "schedule", "schedule_use"}
 
 NAMES = {"space": "Space", "MenuKB": "Menu", "Return": "Enter", "KP_Enter": "Enter", "ISO_Enter": "Enter", "comma": "Comma",
          "KP_Delete": "Delete", "KP_Up": "Up", "KP_Down": "Down", "KP_Left": "Left",
@@ -163,6 +169,40 @@ on the air" was said. When the connection is lost, that is said, and it is tried
 You can have several stations. Control+Shift+B opens the list of them. Space there says whether a station is used, and \
 Control+B sends your show to all that are used, at the same time. Control+N adds a station, Enter changes one, and Delete \
 removes it. To hear or see a password, change the station and check "Show the password".
+
+Control+R records your show, and ends the recording. In the file is what listeners hear: the music, the jingles and \
+your voice, never your screen reader. The recordings go into the folder Sona Broadcasts in your music folder. The \
+settings can choose another folder, another kind of file, and that every show is recorded by itself while you are on \
+the air.
+Each recording has a cue sheet beside it, a small file that ends in .cue and says which song began when. Add a recording \
+here as you add a song: while it plays, or while you listen to it ahead with Control+L, each title is said as its song \
+begins, and Control+I says which one it is. A recording and its cue sheet find each other also when you move one of them \
+inside your music folder or give it another name. You can also add or open the cue sheet itself.
+
+Control+Shift+S opens your schedule: songs, folders and playlists that play by themselves, every day or on the days you \
+choose. Control+N adds an entry, Enter changes its time and everything else, Space switches it on and off, and Delete \
+removes it. An entry can play everything, or one of its playlists or folders in turn, or some songs each time, going on \
+where it stopped the last time. It can wait for the song that is playing, start at once, or go to the end of the \
+running order. While your microphone is open, what waits for a song waits for you too, and Space starts it. The schedule \
+goes on when this window is closed. After the computer was restarted, open this program once. The schedule plays the \
+songs; it does not connect you to your station.
+
+A rotation fills every hour by itself. In the schedule, Control+Shift+N makes one. Add your folders and playlists to \
+it: one song comes from each in turn, until the hour is full. For each hour of the next day it makes a playlist, called \
+for example Saturday January 2nd, 2027 1:00 PM. At the top of the hour that playlist comes into the running order, in \
+the place of what is left of the hour before. What you added yourself stays. Every day and all day is a station that \
+plays round the clock. You can also choose days of the week, hours, months, or dates of the year. When two rotations \
+have the same hour, the more special one plays: one for December comes before one for the whole year.
+
+The playlists are in the folder Sona Broadcast Playlists in your music folder, and you can change or delete them. After \
+7 days they are deleted. The settings change that. A playlist that you made or changed yourself is never deleted.
+
+Put new songs or folders into a folder of a rotation, and within about 2 minutes the playlists of the hours to come are \
+made again with them. The hour that is playing stays as it is, and so does a playlist that you changed.
+
+Control+Shift+D switches the whole schedule off, for a show with your own playlists, and on again. What the rotation had \
+in the running order goes out, and Control+Z brings it back. While it is off, no playlists are made. When it is on again, \
+they are made again, and it goes into the hour that is running.
 
 Two short beeps mean that the song ends in 10 seconds. Only you hear them. In the settings you can make that up to 2 \
 minutes, or switch it off.

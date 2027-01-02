@@ -11,6 +11,19 @@ import (
 	"time"
 )
 
+// The tests have a home folder of their own: nobody's music is looked through.
+func TestMain(m *testing.M) {
+	home, err := os.MkdirTemp("", "sbc-home-")
+	if err != nil {
+		panic(err)
+	}
+	os.Setenv("HOME", home)
+	os.Unsetenv("XDG_CONFIG_HOME")
+	code := m.Run()
+	os.RemoveAll(home)
+	os.Exit(code)
+}
+
 // rig runs a show with no sound card, much faster than it plays, and keeps all
 // three mixes. Its songs are not music: each is one steady level, so every
 // frame of a mix says exactly what was heard in it.
@@ -28,6 +41,11 @@ type rig struct {
 
 func newRig(t *testing.T) *rig {
 	t.Parallel()
+	return rigIn(t)
+}
+
+func rigIn(t *testing.T) *rig {
+	t.Helper()
 	dir := t.TempDir()
 	r := &rig{t: t, voice: 0.05}
 	mix := NewMixer()
@@ -41,6 +59,7 @@ func newRig(t *testing.T) *rig {
 	r.s.now = func() time.Time { return start.Add(time.Duration(r.blocks) * BlockTime) }
 	r.s.aside = func(work func()) { work() }
 	r.s.aloneSince = start
+	r.s.playlistFolder, r.s.sayEvery, r.s.quiet = filepath.Join(dir, "playlists"), 0, 0
 	here, _ := net.Pipe()
 	r.window = &client{conn: here, out: make(chan []byte, 100000)}
 	r.s.windows[r.window] = true

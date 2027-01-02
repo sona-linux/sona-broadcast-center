@@ -4,7 +4,7 @@ the real file manager (Caja).
     tests/private.sh python3 tests/window_test.py PROGRAM PART
 
 The parts can run at the same time: show, paste, jingles, crash, station,
-breaks. What the
+breaks, record, schedule, rotation, folders. What the
 window gives the screen reader to say is in a log; what is true is asked from
 the engine, as a second window would."""
 
@@ -14,7 +14,9 @@ import subprocess
 import sys
 import time
 
-from rig import Engine, Heard, Sound, Station, check, finish, out, proved_private, song, start, wait_for
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from rig import Engine, Heard, Sound, Station, check, finish, out, proved_private, song, start, wait_for  # noqa: E402
+from sona_broadcast import words  # noqa: E402
 
 SAID = "/tmp/said"
 
@@ -94,7 +96,9 @@ def order(e, wanted, what):
 def end():
     for log in ("window.log", "screen.log"):
         with open("/tmp/" + log) as f:
-            bad = [x for x in f if any(w in x for w in ("Traceback", "Error:", "CRITICAL", "Gtk-WARNING")) and "caja" not in x]
+            bad = [x for x in f if any(w in x for w in ("Traceback", "Error:", "CRITICAL", "Gtk-WARNING")) and "caja" not in x
+                   # A drive of the real computer: /run is an empty one here.
+                   and "Failed to measure available space" not in x]
         check(not bad, f"nothing went wrong in {log}", "".join(bad)[:1500])
     finish()
 
@@ -445,6 +449,226 @@ def breaks(program):
     d.hears("Cut: Talk break.")
 
 
+def record(program):
+    """A recording, with the keyboard only."""
+    _s, d, _p, e = begin(program)
+    d.hears("The running order is empty")
+    e.ask("add", paths=[song(f"{n}.flac", 400, 60, title=n, artist="A") for n in ("one", "two")])
+    d.key("space", "ctrl+r")
+    d.hears("Recording.")
+    d.key("ctrl+i")
+    d.hears("It is being recorded. Playing: one")
+    time.sleep(2)
+    d.key("space")
+    time.sleep(4)
+    d.key("ctrl+r")
+    d.hears("in the folder Sona Broadcasts. Its cue sheet has 2 titles.")
+    made = sorted(os.listdir("/tmp/home/Music/Sona Broadcasts"))
+    check([os.path.splitext(m)[1] for m in made] == [".cue", ".mp3"], "there is one recording and its cue sheet", made)
+    # It is moved away from its cue sheet and renamed, and still says its songs.
+    os.makedirs("/tmp/home/Music/Old shows")
+    os.rename("/tmp/home/Music/Sona Broadcasts/" + made[1], "/tmp/home/Music/Old shows/My show.mp3")
+    d.key("ctrl+BackSpace", "ctrl+Delete")
+    d.hears("Emptied.")
+    d.key("ctrl+n", wait=1.2)
+    d.type("/tmp/home/Music/Old shows/My show.mp3")
+    d.key("Return")
+    d.hears("Added: My show. It is next.")
+    d.key("space")
+    d.hears("one by A")
+    d.key("ctrl+i")
+    d.hears("Playing: My show, now one by A")
+    d.hears("two by A", 10)
+    d.key("ctrl+BackSpace", "ctrl+Delete")
+    # By way of the cue sheet, which finds the recording.
+    d.key("ctrl+n", wait=1.2)
+    d.type("/tmp/home/Music/Sona Broadcasts/" + made[0])
+    d.key("Return")
+    d.hears("Added: My show. It is next.")
+    d.key("Home", "ctrl+l")
+    d.hears("one by A")
+    d.key("ctrl+i")
+    d.hears("You are listening to one by A.")
+    d.key("Escape", "space")
+    # Another folder, and every show by itself.
+    os.makedirs("/tmp/home/Music/Elsewhere")
+    d.key("ctrl+comma", wait=1)
+    d.key("alt+r", wait=1.2)
+    check(d.windows("The folder for recordings"), "the settings ask for the folder")
+    d.type("/tmp/home/Music/Elsewhere")
+    d.key("Return", wait=1)
+    d.key("alt+v", "alt+s", wait=0.6)
+    d.hears("Saved.")
+    now = e.ask("hello")["settings"]
+    check(now["record_folder"] == "/tmp/home/Music/Elsewhere" and now["record_on_air"], "the folder is another one", now)
+    d.key("ctrl+r")
+    d.hears("Recording.")
+    time.sleep(1)
+    d.key("ctrl+q", wait=1)
+    check(d.windows("The show is still running"), "it asks before it closes")
+    d.key("alt+s", wait=1)
+    check(wait_for(lambda: not e.ask("hello")["air"].get("recording"), 5), "the recording ends with the show")
+    check(len(os.listdir("/tmp/home/Music/Elsewhere")) == 2, "and is in the folder that was chosen")
+
+
+def schedule(program):
+    """An entry made and changed with the keyboard, which then plays by itself
+    with no window."""
+    _s, d, p, e = begin(program)
+    d.hears("The running order is empty")
+    folder("Morning", ("a", 40), ("b", 40), ("c", 40))
+    now = lambda: e.ask("hello")["schedule"]     # noqa: E731
+    d.key("ctrl+shift+s", wait=0.8)
+    check(d.windows("Your schedule"), "Control+Shift+S opens the schedule")
+    d.key("ctrl+n", wait=0.8)
+    check(d.windows("New entry"), "Control+N asks for the first entry")
+    d.type("Wake up")
+    d.key("alt+t", "ctrl+a")
+    d.type("soon")
+    d.key("Return", wait=0.8)
+    check(d.windows("That is not a time"), "it says when a time is not one")
+    d.key("Return", wait=0.5)
+    d.key("ctrl+a")
+    d.type("3:15 am")
+    d.key("Return", wait=0.8)
+    check(d.windows("There is nothing to play"), "and when there is nothing in it")
+    d.key("Return", wait=0.5)
+    d.key("alt+f", wait=1.2)
+    d.type("/tmp/Morning")
+    d.key("Return", wait=1)
+    d.key("alt+d", "Down", "alt+e", "Down", "Down", "alt+h", "ctrl+a")     # Monday to Friday; some songs
+    d.type("2")
+    d.key("alt+s")
+    d.hears("Added. Next: Wake up, ")
+    got = now()
+    check(len(got) == 1 and (got[0]["name"], got[0]["minute"], got[0]["days"], got[0]["paths"], got[0]["take"],
+                             got[0]["count"]) == ("Wake up", 195, [0, 1, 2, 3, 4], ["/tmp/Morning"], "songs", 2),
+          "the entry is as it was typed", got)
+    # The keyboard is on the new line.
+    d.key("space")
+    d.hears("Wake up is switched off.")
+    check(not now()[0]["on"], "Space switches it off")
+    d.key("space")
+    d.hears("Wake up is switched on.")
+    # Another time: the next minute that is far enough away, every day.
+    soon = time.localtime(time.time() + 75)
+    d.key("Return", wait=0.8)
+    check(d.windows("Change Wake up"), "Enter changes it")
+    d.key("alt+t", "ctrl+a")
+    d.type(time.strftime("%H:%M", soon))
+    d.key("alt+d", "Up", "alt+s")
+    d.hears("Saved. Next: Wake up, ")
+    got = now()
+    check(got[0]["minute"] == soon.tm_hour * 60 + soon.tm_min and len(got[0]["days"]) == 7 and got[0]["count"] == 2,
+          "only the time and the days are others", got)
+    d.key("Escape", wait=0.5)
+    d.key("ctrl+q", wait=0.8)
+    check(d.windows("The schedule is switched on"), "it asks before it closes")
+    d.key("Return")
+    check(wait_for(lambda: p.poll() is not None, 5), "the window closes")
+    playing = wait_for(lambda: e.ask("hello")["air"].get("line"), 80, 0.3)
+    began = time.localtime()
+    check(playing and (began.tm_hour, began.tm_min) == (soon.tm_hour, soon.tm_min), "it plays at its time, with no window",
+          (playing, began))
+    check(titles(e) == "a b", "two songs came", titles(e))
+    start(program, log="window.log")
+    d.front("Sona Broadcast Center")
+    d.hears("Playing: a")
+    d.key("ctrl+z")
+    d.hears("What the schedule added is taken out.")
+    d.key("ctrl+shift+s", wait=0.8)
+    d.key("Delete", wait=0.8)
+    check(d.windows("Remove Wake up"), "Delete asks first")
+    d.key("alt+k", "Escape", wait=0.5)
+    d.key("ctrl+q", wait=0.8)
+    pid = engine_pid()
+    d.key("alt+t", wait=1)
+    check(wait_for(lambda: not os.path.exists(f"/proc/{pid}/cmdline") or not open(f"/proc/{pid}/cmdline").read(), 5),
+          "the schedule can be stopped with the window")
+
+
+def rotation(program):
+    """A playlist for each hour, made with the keyboard, switched off and on."""
+    _s, d, p, e = begin(program)
+    d.hears("The running order is empty")
+    folder("Soul", ("a", 600), ("b", 600))
+    folder("Jazz", ("c", 600), ("d", 600))
+    made = "/tmp/home/Music/Sona Broadcast Playlists/Station"
+    d.key("ctrl+shift+s", wait=0.8)
+    d.key("ctrl+shift+n", wait=0.8)
+    check(d.windows("New rotation for every hour"), "Control+Shift+N in the schedule asks for a rotation")
+    d.type("Station")
+    # It fits on a small screen, with everything open too.
+    def high():
+        place = out("xdotool", "getwindowgeometry", "--shell", d.windows("New rotation for every hour")[-1])
+        return int(next(x for x in place.splitlines() if x.startswith("HEIGHT=")).split("=")[1])
+    check(high() < 690, "the window is not higher than a small screen", high())
+    d.key("alt+l", "alt+d", "End", "alt+y", "Down", "Down", wait=0.5)
+    check(high() < 690, "and not when all of it is used", high())
+    d.key("alt+l", "alt+d", "Home", "alt+y", "Home", wait=0.5)
+    for name in ("Soul", "Jazz"):
+        d.key("alt+f", wait=1.2)
+        d.type("/tmp/" + name)
+        d.key("Return", wait=1)
+    # Only in some months: none is checked yet.
+    d.key("alt+y", "Down", "alt+s", wait=0.8)
+    check(d.windows("No month is checked") or d.windows("Warning"), "a month has to be checked")
+    d.key("Return", wait=0.5)
+    d.key("alt+y", "Down", "alt+1", "ctrl+a")       # from one date to another
+    d.type("January 1")
+    d.key("alt+2", "ctrl+a")
+    d.type("December 31st")
+    d.key("alt+s")
+    d.hears("Added. Next: Station, ")
+    d.hears("Generating playlists. 24 hours to fill.")
+    d.hears("24 playlists generated. The schedule is ready until ")
+    one = e.ask("hello")["schedule"][0]
+    check((one["take"], one["minute"], one["days"], one["from"], one["to"], one["mix"], len(one["paths"])) ==
+          ("hours", 0, list(range(7)), "01-01", "12-31", True, 2), "the rotation is as it was typed", one)
+    files = sorted(os.listdir(made))
+    soon = time.localtime(time.time() // 3600 * 3600 + 3600)
+    name = f"{time.strftime('%A %B', soon)} {words.nth(soon.tm_mday)}, {soon.tm_year} {words.minute(soon.tm_hour * 60)}.m3u8"
+    check(len(files) == 24 and name in files, "there is a playlist for each hour of a day", (name, files))
+    with open(f"{made}/{name}") as f:
+        text = f.read()
+    check(text.count("/tmp/Soul/") == 3 == text.count("/tmp/Jazz/"), "an hour of both folders", text)
+    # Off for a show of one's own, from the window of the schedule too.
+    d.key("ctrl+shift+d")
+    d.hears("The schedule is switched off.")
+    d.key("Escape", wait=0.5)
+    check(e.ask("hello")["settings"]["schedule_off"], "it is off")
+    d.key("ctrl+shift+d")
+    d.hears("The schedule is switched on.")
+    check(wait_for(lambda: e.ask("hello")["air"].get("line"), 10), "switched on, it goes into the hour that is running")
+    d.hears("From the schedule: Station, ")
+    d.key("ctrl+shift+d")
+    d.hears("went out of the running order") if len(e.ask("hello")["order"]["lines"]) > 1 else None
+    d.key("ctrl+q", wait=0.8)
+    check(d.windows("The show is still running"), "it asks before it closes")
+    d.key("Escape", wait=0.5)
+    p.terminate()
+
+
+def folders(program):
+    """New songs in a folder come into the playlists of its rotation."""
+    _s, d, p, e = begin(program)
+    d.hears("The running order is empty")
+    folder("Soul", ("a", 600), ("b", 600))
+    e.ask("entry", settings={"name": "Station", "take": "hours", "days": list(range(7)), "paths": ["/tmp/Soul"]})
+    d.hears("24 playlists generated")
+    folder("Soul/Album", ("new", 600))
+    d.hears("Station: 1 new song in the folders.", 125)
+    d.hears("Generating playlists. 24 hours to fill.")
+    d.hears("24 playlists generated")
+    made = "/tmp/home/Music/Sona Broadcast Playlists/Station"
+    texts = []
+    for name in os.listdir(made):
+        with open(f"{made}/{name}") as f:
+            texts.append(f.read())
+    check(len(texts) == 24 and all("/tmp/Soul/Album/new" in t for t in texts), "every hour to come has the new song", texts[:2])
+    p.terminate()
+
+
 def engine_pid():
     for n in os.listdir("/proc"):
         if n.isdigit():
@@ -459,5 +683,6 @@ def engine_pid():
 
 if __name__ == "__main__":
     proved_private()
-    {"show": show, "paste": paste, "jingles": jingles, "crash": crash, "station": station, "breaks": breaks}[sys.argv[2]](os.path.realpath(sys.argv[1]))
+    {"show": show, "paste": paste, "jingles": jingles, "crash": crash, "station": station, "breaks": breaks,
+     "record": record, "schedule": schedule, "rotation": rotation, "folders": folders}[sys.argv[2]](os.path.realpath(sys.argv[1]))
     end()

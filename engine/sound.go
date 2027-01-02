@@ -34,6 +34,7 @@ type Voice struct {
 	gain, target, step float32
 	stopAtZero         bool
 	started            bool
+	startedAt          int64  // the frame of the mixer
 	next               *Voice // starts when this one has played nextAt frames
 	nextAt             int64
 	nextFade           float64
