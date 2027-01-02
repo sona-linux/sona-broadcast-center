@@ -105,11 +105,15 @@ func Probe(path string) (*Track, error) {
 
 // ProbeAll reads many files, eight at a time. The answer has one place for
 // each path, nil where the file could not be read.
-func ProbeAll(paths []string) []*Track {
+func ProbeAll(paths []string) []*Track { return probeAll(paths, func(int) {}) }
+
+// probeAll calls far with how many have been read.
+func probeAll(paths []string, far func(n int)) []*Track {
 	tracks := make([]*Track, len(paths))
 	var wg sync.WaitGroup
 	turns := make(chan struct{}, 8)
 	for i, p := range paths {
+		far(i)
 		wg.Add(1)
 		turns <- struct{}{}
 		go func() {
@@ -124,7 +128,11 @@ func ProbeAll(paths []string) []*Track {
 
 // expand puts the sound files of a folder in the folder's place, in the order
 // of their names.
-func expand(paths []string) []string {
+func expand(paths []string) []string { return expandTold(paths, func(bool) bool { return true }) }
+
+// expandTold calls step for everything it finds, with whether it is a sound
+// file. When step gives false, it stops looking.
+func expandTold(paths []string, step func(sound bool) bool) []string {
 	var all []string
 	for _, p := range paths {
 		if st, err := os.Stat(p); err != nil || !st.IsDir() {
@@ -134,8 +142,12 @@ func expand(paths []string) []string {
 		var inside []string
 		// With a slash, a folder that is a link to another one is looked into too.
 		filepath.WalkDir(p+string(filepath.Separator), func(f string, e os.DirEntry, err error) error {
-			if err == nil && !e.IsDir() && soundFiles[strings.ToLower(filepath.Ext(f))] {
+			sound := err == nil && !e.IsDir() && soundFiles[strings.ToLower(filepath.Ext(f))]
+			if sound {
 				inside = append(inside, f)
+			}
+			if !step(sound) {
+				return filepath.SkipAll
 			}
 			return nil
 		})

@@ -510,9 +510,10 @@ def _choice(some, now):
     return box
 
 
-def entry(window, now=None, last=None, rotation=False):
+def entry(window, now=None, last=None, rotation=False, look=None):
     """A new entry of the schedule, or the one in now. Gives its settings, or
-    None. rotation is for a new one with a playlist for each hour. last is the folder where files were chosen before."""
+    None. rotation is for a new one with a playlist for each hour. last is the folder where files were chosen before.
+    look(box, paths) says how many songs are in what was added; without paths, that it is there already."""
     box, grid = _form(window, f"Change {now['name']}" if now else "New rotation for every hour" if rotation else
                       "New entry of the schedule", "_Save")
     now = dict(NEW_ENTRY, **(now or (ROTATION if rotation else {})))
@@ -545,6 +546,7 @@ def entry(window, now=None, last=None, rotation=False):
     _row(grid, 8, "First day, such as December _1", first)
     _row(grid, 9, "Last day, such as December _26", final)
     paths = list(now["paths"])
+    names = {}          # Each file is looked at once: there can be thousands, on a slow network.
     sources = List("What is played")
     frame = scrolled(sources, 70)
     frame.set_vexpand(True)
@@ -572,7 +574,8 @@ def entry(window, now=None, last=None, rotation=False):
     _row(grid, 14, "A new playlist e_very", often)
 
     def show(go=None):
-        sources.fill([(p, _source(p)) for p in paths])
+        names.update((p, _source(p)) for p in paths if p not in names)
+        sources.fill([(p, names[p]) for p in paths])
         remove.set_sensitive(bool(paths))
         if go:
             sources.go(go)
@@ -581,9 +584,12 @@ def entry(window, now=None, last=None, rotation=False):
     def bring(as_folder):
         got = files(box, "Add folders" if as_folder else "Add songs or playlists",
                     os.path.dirname(paths[-1]) if paths else last, folder=as_folder)
-        paths.extend(p for p in got if p not in paths)
+        new = [p for p in got if p not in paths]
+        paths.extend(new)
         if got:
             show(got[0])
+            if look:
+                look(box, new)
 
     def take_out(*_a):
         gone = sources.current()

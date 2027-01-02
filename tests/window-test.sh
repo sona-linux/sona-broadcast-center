@@ -5,7 +5,7 @@
 set -uo pipefail
 cd "$(dirname "$0")/.." || exit
 program=$(realpath "$1") && shift
-[ $# -gt 0 ] || set -- show paste jingles crash station breaks record place schedule rotation folders mute computer
+[ $# -gt 0 ] || set -- show paste jingles crash station breaks record place schedule rotation scan folders mute computer
 logs=$(mktemp -d /tmp/sbc-logs-XXXXXX) && trap 'rm -rf "$logs"' EXIT
 declare -A runs
 for part in "$@"; do

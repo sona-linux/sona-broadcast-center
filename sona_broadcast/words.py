@@ -256,6 +256,29 @@ def added(answer, after=None, song=None):
     return words
 
 
+def reading(far):
+    """How far it is while files are added."""
+    if far.get("of"):
+        return f"Reading the files. {far.get('count', 0)} of {far['of']} are ready."
+    return f"Scanning. {count(far.get('songs', 0), 'song')} found so far."
+
+
+def scanned(paths, n):
+    """What came into the list of an entry, and how many songs are in it."""
+    what = os.path.basename(paths[0]) or paths[0]
+    if os.path.isdir(paths[0]):
+        what = f"the folder {what}"
+    else:
+        what = os.path.splitext(what)[0]
+    if len(paths) > 1:
+        what = f"{len(paths)} files or folders"
+    if not n:
+        return f"Added: {what}. There is no song in {'it' if len(paths) == 1 else 'them'} now."
+    if len(paths) == 1 and n == 1 and not os.path.isdir(paths[0]):
+        return f"Added: {what}."
+    return f"Added: {what}, {count(n, 'song')}."
+
+
 def jingle(key, entry, playing=False):
     """A line of the jingles."""
     if entry is None:
@@ -452,8 +475,11 @@ def note(n, automatic=True):
         new, gone = n.get("count", 0), n.get("gone", 0)
         parts = ([f"{count(new, 'new song')} in the folders"] if new else []) + ([f"{count(gone, 'song')} gone"] if gone else [])
         return (f"{n['entry']}: {', '.join(parts)}.",) * 2
+    if what == "scanning":
+        return (f"Scanning the folders of {n['entry']}. {count(n.get('count', 0), 'song')} found so far.",) * 2
     if what == "generating":
-        return (f"Generating playlists. {n['count']} of {n['of']} are ready." if n.get("count") else
+        read = f" {count(n['songs'], 'song')} read so far." if n.get("songs") else ""
+        return (f"Generating playlists. {n.get('count', 0)} of {n['of']} are ready.{read}" if n.get("count") or read else
                 f"Generating playlists. {n['of']} to make.",) * 2
     if what == "generated":
         at = datetime.datetime.fromtimestamp(when(n["at"]))

@@ -137,7 +137,7 @@ func TestOnTheAir(t *testing.T) {
 	r.until("stream-on")
 	r.s.lines = nil
 	path := song(t, t.TempDir(), "tune", 30, 0.1, 0)
-	r.s.add([]string{path}, 0, func(reply) {})
+	r.s.add([]string{path}, 0, func(reply) {}, func(reply) {})
 	for len(r.s.lines) == 0 {
 		time.Sleep(10 * time.Millisecond)
 		r.settle()

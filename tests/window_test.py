@@ -693,6 +693,11 @@ def rotation(program):
         d.key("alt+f", wait=1.2)
         d.type("/tmp/" + name)
         d.key("Return", wait=1)
+        d.hears(f"Added: the folder {name}, 2 songs.")
+    d.key("alt+f", wait=1.2)
+    d.type("/tmp/Jazz")
+    d.key("Return", wait=1)
+    d.hears("That is in the list already.")
     # Only in some months: none is checked yet.
     d.key("alt+y", "Down", "alt+s", wait=0.8)
     check(d.windows("No month is checked") or d.windows("Warning"), "a month has to be checked")
@@ -730,6 +735,38 @@ def rotation(program):
     d.key("ctrl+q", wait=0.8)
     check(d.windows("The show is still running"), "it asks before it closes")
     d.key("Escape", wait=0.5)
+    p.terminate()
+
+
+def scan(program):
+    """It is said how far it is while thousands of songs are read."""
+    _s, d, p, e = begin(program)
+    d.hears("The running order is empty")
+    folder("Many", ("first", 1))
+    one = "/tmp/Many/" + os.listdir("/tmp/Many")[0]
+    for n in range(2999):
+        os.link(one, f"/tmp/Many/{n}{os.path.splitext(one)[1]}")
+    d.key("ctrl+shift+s", wait=0.8)
+    d.key("ctrl+shift+n", wait=0.8)
+    d.type("Station")
+    d.key("alt+f", wait=1.2)
+    d.type("/tmp/Many")
+    d.key("Return", wait=1)
+    d.hears("Added: the folder Many, 3,000 songs." if "," in words.count(3000, "song") else "Added: the folder Many, 3000 songs.")
+    d.key("alt+s")
+    d.hears("Added. Next: Station, ")
+    d.hears("Generating playlists. 24 to make.")
+    d.hears("are ready. ", 15)
+    d.hears("songs read so far.", 15)
+    d.key("ctrl+shift+d")
+    d.hears("The schedule is switched off.")
+    d.key("Escape", wait=0.5)
+    d.key("ctrl+shift+n", wait=1.2)
+    d.type("/tmp/Many")
+    d.key("Return")
+    d.hears("Reading the files.", 10)
+    d.hears(" of 3000 are ready.", 15)
+    d.hears("Added 3000 songs", 60)
     p.terminate()
 
 
@@ -889,5 +926,5 @@ def engine_pid():
 if __name__ == "__main__":
     proved_private()
     {"show": show, "paste": paste, "jingles": jingles, "crash": crash, "station": station, "breaks": breaks,
-     "record": record, "place": place, "schedule": schedule, "rotation": rotation, "folders": folders, "mute": mute, "computer": computer}[sys.argv[2]](os.path.realpath(sys.argv[1]))
+     "record": record, "place": place, "schedule": schedule, "rotation": rotation, "scan": scan, "folders": folders, "mute": mute, "computer": computer}[sys.argv[2]](os.path.realpath(sys.argv[1]))
     end()

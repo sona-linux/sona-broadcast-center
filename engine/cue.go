@@ -173,6 +173,7 @@ type Library struct {
 	index   string   // the file that keeps it
 	folders []string // where recordings go
 	quiet   time.Duration
+	step    func(sound bool) bool // for expandTold, or nil
 }
 
 func (s *Show) library() Library {

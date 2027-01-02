@@ -103,6 +103,26 @@ class Stations(unittest.TestCase):
                 self.assertIn("Radio" if what not in ("lost", "still") or still else "air", words.note(n)[1])
 
 
+class Progress(unittest.TestCase):
+    def test_what_is_said(self):
+        self.assertEqual(words.reading({"songs": 1200}), "Scanning. 1200 songs found so far.")
+        self.assertEqual(words.reading({"of": 30}), "Reading the files. 0 of 30 are ready.")
+        self.assertEqual(words.note({"what": "scanning", "entry": "Rock"})[1],
+                         "Scanning the folders of Rock. 0 songs found so far.")
+        self.assertEqual(words.note({"what": "generating", "of": 24})[1], "Generating playlists. 24 to make.")
+        self.assertEqual(words.note({"what": "generating", "of": 24, "count": 7})[1], "Generating playlists. 7 of 24 are ready.")
+        self.assertEqual(words.note({"what": "generating", "of": 24, "songs": 300})[1],
+                         "Generating playlists. 0 of 24 are ready. 300 songs read so far.")
+
+    def test_what_was_added(self):
+        here = os.path.dirname(os.path.abspath(__file__))
+        self.assertEqual(words.scanned([here], 0), "Added: the folder tests. There is no song in it now.")
+        self.assertEqual(words.scanned([here], 1), "Added: the folder tests, 1 song.")
+        self.assertEqual(words.scanned(["/a/One.mp3"], 1), "Added: One.")
+        self.assertEqual(words.scanned(["/a/List.m3u8"], 12), "Added: List, 12 songs.")
+        self.assertEqual(words.scanned(["/a", "/b"], 40), "Added: 2 files or folders, 40 songs.")
+
+
 class Recording(unittest.TestCase):
     def test_what_is_said(self):
         n = {"what": "recorded", "file": "/home/a/Music/Sona Broadcasts/Show 2026-12-26 20-05.mp3", "seconds": 3900}

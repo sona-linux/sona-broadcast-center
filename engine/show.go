@@ -83,6 +83,7 @@ type Note struct {
 	Count   int       `json:"count,omitempty"`
 	Of      int       `json:"of,omitempty"`
 	Gone    int       `json:"gone,omitempty"`
+	Songs   int       `json:"songs,omitempty"` // that were read so far
 	Bad     int       `json:"bad,omitempty"`   // songs that could not be read,
 	Names   []string  `json:"names,omitempty"` // and some of them
 	At      time.Time `json:"at,omitzero"`

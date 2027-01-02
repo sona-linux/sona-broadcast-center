@@ -266,6 +266,9 @@ func (e *Entry) inside(l Library) [][]string {
 			if l.quiet == 0 {
 				return false
 			}
+			if l.step != nil {
+				l.step(false) // This takes its time on a network too.
+			}
 			st, err := os.Stat(song)
 			if err != nil {
 				return false
@@ -397,6 +400,7 @@ type maker struct {
 	known   map[string]*Track
 	last    string // the song that came last
 	overlap float64
+	read    func() // called after each file that was read, or nil
 }
 
 func newMaker(e *Entry, l Library, overlap float64) *maker {
@@ -464,7 +468,11 @@ func (m *maker) next(used map[string]bool) *Track {
 		t := m.known[p.songs[i]]
 		if t == nil {
 			var err error
-			if t, err = Probe(p.songs[i]); err != nil {
+			t, err = Probe(p.songs[i])
+			if m.read != nil {
+				m.read()
+			}
+			if err != nil {
 				m.bad[p.songs[i]] = true
 				at-- // The same folder again: it still has its turn.
 				continue
@@ -511,6 +519,22 @@ func (m *maker) write(b block) ([]*Track, error) {
 		err = writeMade(filepath.Join(m.e.folder, strings.ReplaceAll(filepath.Base(path), ":", "-")), b, tracks)
 	}
 	return tracks, err
+}
+
+// pace is how often something is said that takes a while.
+type pace struct {
+	every time.Duration
+	last  time.Time
+}
+
+func newPace(every time.Duration) *pace { return &pace{every, time.Now()} }
+
+func (p *pace) due() bool {
+	if time.Since(p.last) <= p.every {
+		return false
+	}
+	p.last = time.Now()
+	return true
 }
 
 // failures are songs that could not be read.
@@ -709,22 +733,43 @@ func (s *Show) makePlaylists(now time.Time) {
 		if len(need) > 0 {
 			s.post <- func() { s.tell(Note{What: "generating", Of: len(need)}) }
 		}
-		makers, empty, n, said := map[*Entry]*maker{}, map[*Entry]bool{}, 0, time.Now()
+		makers, empty, n, read, say := map[*Entry]*maker{}, map[*Entry]bool{}, 0, 0, newPace(s.sayEvery)
 		var trouble error
 		for i, h := range need {
 			if s.makeNumber.Load() != mine {
 				break
 			}
-			if time.Since(said) > s.sayEvery {
-				said = time.Now()
-				s.post <- func() { s.tell(Note{What: "generating", Count: i, Of: len(need)}) }
+			far := func() {
+				if say.due() {
+					note := Note{What: "generating", Count: i, Of: len(need), Songs: read}
+					s.post <- func() { s.tell(note) }
+				}
+			}
+			if i > 0 {
+				far()
 			}
 			if empty[h.e] {
 				continue
 			}
 			if makers[h.e] == nil {
-				makers[h.e] = newMaker(h.e, l, overlap)
+				found, l := 0, l
+				l.step = func(sound bool) bool {
+					if sound {
+						found++
+					}
+					if say.due() {
+						note := Note{What: "scanning", Entry: h.e.Name, Count: found}
+						s.post <- func() { s.tell(note) }
+					}
+					return s.makeNumber.Load() == mine
+				}
+				m := newMaker(h.e, l, overlap)
+				if s.makeNumber.Load() != mine {
+					break // It may not have seen everything.
+				}
+				makers[h.e] = m
 			}
+			makers[h.e].read = func() { read++; far() }
 			var tracks []*Track
 			if tracks, trouble = makers[h.e].write(h); trouble != nil {
 				break

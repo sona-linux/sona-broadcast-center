@@ -34,6 +34,7 @@ class Window(Gtk.ApplicationWindow):
         self.stations = None            # the list of stations, while it is open
         self.schedule = []
         self.schedule_list = None       # the same for the schedule
+        self.form = None                # the window for an entry, once something was added in it
         self.entries = {}               # the entries of the menus, by their actions
         self.folder = None              # where files were chosen last
         self.sought = ""
@@ -203,7 +204,7 @@ class Window(Gtk.ApplicationWindow):
     def say(self, text):
         # From the window that has the keyboard: a screen reader may leave out
         # what the others say.
-        speech.say(self.stations or self.schedule_list or self, text)
+        speech.say(self.form or self.stations or self.schedule_list or self, text)
 
     def write(self, text, when=None):
         self.message_number += 1
@@ -303,6 +304,9 @@ class Window(Gtk.ApplicationWindow):
             self.show_schedule(what)
         elif event == "stream":
             self.show_stream(what)
+        elif event == "reading":
+            if not self.air["microphone"]:
+                self.say(words.reading(message))
         elif event == "note":       # It comes before the running order that it changed.
             written, said = words.note(message, self.air["automatic"])
             if written:
@@ -552,8 +556,37 @@ class Window(Gtk.ApplicationWindow):
     def rotation_add(self):
         self.entry_add(rotation=True)
 
+    def ask_entry(self, *now, **more):
+        """Lets the person fill in an entry."""
+        got = dialogs.entry(self.schedule_list or self, *now, look=self.look_into, **more)
+        if self.form:
+            self.form = None
+            self.engine.ask("scan-stop")
+        return got
+
+    def look_into(self, box, paths):
+        """Says how many songs are in what was added to an entry, and how far it
+        is while that takes a while."""
+        self.form = box
+        if not paths:
+            self.say("That is in the list already.")
+            return
+        waiting = [True]
+
+        def done(a):
+            waiting[0] = False
+            if self.form is box:
+                self.say(words.scanned(paths, a["songs"]))
+
+        def still():
+            if waiting[0] and self.form is box:
+                self.say("Scanning.")
+            return False
+        GLib.timeout_add(SLOW, still)
+        self.engine.ask("scan", self.answered(done), paths=paths)
+
     def entry_add(self, rotation=False):
-        got = dialogs.entry(self.schedule_list or self, last=self.folder, rotation=rotation)
+        got = self.ask_entry(last=self.folder, rotation=rotation)
         if not got:
             return
 
@@ -564,7 +597,7 @@ class Window(Gtk.ApplicationWindow):
         self.engine.ask("entry", self.answered(added), settings=got)
 
     def entry_change(self, e):
-        got = dialogs.entry(self.schedule_list or self, e)
+        got = self.ask_entry(e)
         if got:
             self.engine.ask("entry", self.answered(said="Saved." + (
                 " " + words.next_entry([dict(got, on=True, name=got["name"] or e["name"])]) if e["on"]

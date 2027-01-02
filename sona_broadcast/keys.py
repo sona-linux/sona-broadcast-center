@@ -209,7 +209,7 @@ schedule plays the \
 songs; it does not connect you to your station.
 
 A rotation fills every hour by itself. In the schedule, Control+Shift+N makes one. Add your folders and playlists to \
-it: one song comes from each in turn, until the hour is full. For each hour of the next day it makes a playlist, called \
+it, and you hear how many songs are in each: one song comes from each in turn, until the hour is full. While many songs are read, you hear every 5 seconds how far it is. For each hour of the next day it makes a playlist, called \
 for example Saturday January 2nd, 2027 1:00 PM. At the top of the hour that playlist comes into the running order, in \
 the place of what is left of the hour before. What you added yourself stays. Every day and all day is a station that \
 plays round the clock. You can also choose days of the week, hours, months, or dates of the year. When two rotations \

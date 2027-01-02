@@ -134,6 +134,9 @@ func (l Library) inside(path string) []string {
 // breaks are left out: nobody may be there to end them.
 func (l Library) whole(path string) []string {
 	if !isPlaylist(path) {
+		if l.step != nil {
+			return expandTold([]string{path}, l.step)
+		}
 		return expand([]string{path})
 	}
 	tracks, _ := l.playlist(path)

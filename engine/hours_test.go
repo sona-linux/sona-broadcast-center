@@ -178,7 +178,7 @@ func TestAPlaylistForEachHour(t *testing.T) {
 		t.Fatal(len(some), some)
 	}
 	told := r.said("generating")
-	if len(told) < 3 || told[0].Of != 24 || told[0].Count != 0 || told[5].Count <= told[4].Count {
+	if len(told) < 3 || told[0].Of != 24 || told[0].Count != 0 || told[len(told)-1].Count < 20 || told[len(told)-1].Songs != 5 {
 		t.Error(told)
 	}
 	if n := r.said("generated"); len(n) != 1 || n[0].Count != 24 || n[0].At.Hour() != 21 {

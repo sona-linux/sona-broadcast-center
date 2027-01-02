@@ -6,17 +6,19 @@ import (
 	"errors"
 	"math"
 	"net"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 )
 
 // Protocol goes up by one when the window and the engine would no longer
 // understand each other.
-const Protocol = 12
+const Protocol = 13
 
 // The window talks to the engine over a socket, one line of JSON for each
 // thing. It asks {"id": 1, "do": "next"} and is answered {"id": 1, "ok": true}
@@ -49,7 +51,8 @@ type reply map[string]any
 type client struct {
 	conn  net.Conn
 	out   chan []byte
-	front bool // the person is in it
+	front bool         // the person is in it
+	scans atomic.Int64 // goes up when what it wanted to be scanned is not wanted any more
 }
 
 func (c *client) send(v any) {
@@ -103,7 +106,9 @@ func (s *Show) read(c *client) {
 	s.post <- func() {
 		delete(s.windows, c)
 		s.aloneSince = s.now()
+		c.scans.Add(1)
 		close(c.out)
+		c.out = nil // An answer that took a while goes nowhere now.
 	}
 }
 
@@ -289,13 +294,22 @@ func init() {
 		"schedule-start": simple(func(s *Show, _ *request) reply { return s.startSchedule() }),
 
 		// the running order
-		"add": func(s *Show, _ *client, r *request, answer func(reply)) reply {
-			s.add(r.Paths, r.After, answer)
+		"add": func(s *Show, c *client, r *request, answer func(reply)) reply {
+			s.add(r.Paths, r.After, s.reading(c), answer)
 			return nil
 		},
-		"open": func(s *Show, _ *client, r *request, answer func(reply)) reply {
-			s.open(r.Path, r.After, r.Replace, answer)
+		"open": func(s *Show, c *client, r *request, answer func(reply)) reply {
+			s.open(r.Path, r.After, r.Replace, s.reading(c), answer)
 			return nil
+		},
+		// how many songs are in some files and folders, before they are saved
+		"scan": func(s *Show, c *client, r *request, answer func(reply)) reply {
+			s.scan(c, r.Paths, answer)
+			return nil
+		},
+		"scan-stop": func(_ *Show, c *client, _ *request, _ func(reply)) reply {
+			c.scans.Add(1)
+			return reply{"ok": true}
 		},
 		// a place where a recording starts: a new one, or other values for one
 		"record-here": simple((*Show).recordHere),
@@ -412,13 +426,59 @@ func (s *Show) micTones(open bool) {
 	s.mix.Add(NewTones(70, tones...))
 }
 
+// reading gives what tells a window now and then how far something is that it
+// asked for. It is called beside the loop.
+func (s *Show) reading(c *client) func(reply) {
+	say := newPace(s.sayEvery)
+	return func(far reply) {
+		if say.due() {
+			far["event"] = "reading"
+			s.post <- func() { c.send(far) }
+		}
+	}
+}
+
+// scan counts the songs in files, folders and playlists.
+func (s *Show) scan(c *client, paths []string, answer func(reply)) {
+	lib, far, mine := s.library(), s.reading(c), c.scans.Load()
+	s.later(func() func() {
+		found := 0
+		lib.step = func(sound bool) bool {
+			if sound {
+				found++
+			}
+			far(reply{"songs": found})
+			return c.scans.Load() == mine
+		}
+		songs := 0
+		for _, p := range paths {
+			if c.scans.Load() != mine {
+				break
+			}
+			if _, err := os.Stat(p); err == nil {
+				songs += len(lib.inside(p))
+				found = songs
+			}
+		}
+		return func() { answer(reply{"ok": true, "songs": songs}) }
+	})
+}
+
 // add puts files, folders and playlists into the running order, after a line.
-func (s *Show) add(paths []string, after int64, answer func(reply)) {
+func (s *Show) add(paths []string, after int64, far func(reply), answer func(reply)) {
 	lib := s.library()
 	s.later(func() func() {
+		found := 0
+		step := func(sound bool) bool {
+			if sound {
+				found++
+			}
+			far(reply{"songs": found})
+			return true
+		}
 		var tracks []*Track
 		var bad []string
-		for _, p := range expand(paths) {
+		for _, p := range expandTold(paths, step) {
 			if isPlaylist(p) {
 				if in, err := lib.playlist(p); err == nil {
 					// A recording that was chosen together with its cue sheet
@@ -437,7 +497,7 @@ func (s *Show) add(paths []string, after int64, answer func(reply)) {
 			files[i] = t.Path
 		}
 		var lines []*Line
-		for i, t := range ProbeAll(files) {
+		for i, t := range probeAll(files, func(n int) { far(reply{"count": n, "of": len(files)}) }) {
 			if t == nil {
 				bad = append(bad, filepath.Base(files[i]))
 				continue
@@ -450,7 +510,7 @@ func (s *Show) add(paths []string, after int64, answer func(reply)) {
 
 // open reads a running order that was saved. Songs that can't be found stay in
 // it, so that the person sees what is missing.
-func (s *Show) open(path string, after int64, replace bool, answer func(reply)) {
+func (s *Show) open(path string, after int64, replace bool, far func(reply), answer func(reply)) {
 	lib := s.library()
 	s.later(func() func() {
 		tracks, err := lib.playlist(path)
@@ -463,7 +523,7 @@ func (s *Show) open(path string, after int64, replace bool, answer func(reply)) 
 		}
 		var bad []string
 		lines := make([]*Line, len(tracks))
-		for i, t := range ProbeAll(files) {
+		for i, t := range probeAll(files, func(n int) { far(reply{"count": n, "of": len(files)}) }) {
 			if t == nil {
 				lines[i] = &Line{Track: *tracks[i], Missing: true}
 				bad = append(bad, tracks[i].Title)

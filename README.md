@@ -15,7 +15,8 @@ a terminal: `sona add sona-broadcast-center`. Control+H in the window lists ever
 
 ## A show
 
-- Control+N adds songs. Space starts the first one, and the others follow.
+- Control+N adds songs. Space starts the first one, and the others follow. When
+  you add very many, you hear every 5 seconds how many are ready.
 - Control+M opens and closes your microphone. The music is lower meanwhile.
 - Control+K puts a talk break between two songs: the show waits there for you.
 - Control+Shift+T is a whole talk break on one key: the music goes and your
@@ -135,9 +136,13 @@ date to another, every year. Outside of that time it does not play.
 Control+Shift+N in the schedule makes a rotation. Add folders and playlists to
 it. One song comes from each of them in turn, until the hour is full.
 
+- When you add a folder, playlist or song, you hear how many songs are in it.
+  When that takes a while, you hear every 5 seconds how many were found so far.
+  You need not wait for it: you can go on and save.
 - It makes a playlist for each hour of the next day, and says so: "Generating
-  playlists". During a long run it says how many are ready. When fewer than 12
-  hours are left, it makes more.
+  playlists". During a long run you hear every 5 seconds how many songs were
+  found in the folders, how many were read, and how many playlists are ready.
+  When fewer than 12 hours are left, it makes more.
 - A playlist is called, for example, "Saturday January 2nd, 2027 1:00 PM". They
   are in the folder Sona Broadcast Playlists in your music folder, in a folder
   with the name of the rotation.

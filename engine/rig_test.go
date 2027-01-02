@@ -58,6 +58,7 @@ func rigIn(t *testing.T) *rig {
 	start := time.Date(2026, 12, 26, 20, 0, 0, 0, time.UTC)
 	r.s.now = func() time.Time { return start.Add(time.Duration(r.blocks) * BlockTime) }
 	r.s.aside = func(work func()) { work() }
+	r.s.post = make(chan func(), 100000) // Nobody empties it while that works.
 	r.s.aloneSince = start
 	r.s.playlistFolder, r.s.sayEvery, r.s.quiet = filepath.Join(dir, "playlists"), 0, 0
 	here, _ := net.Pipe()
