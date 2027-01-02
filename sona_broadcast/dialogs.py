@@ -472,7 +472,7 @@ REPEATS = [("every", "Every day", range(7)), ("work", "Monday to Friday", range(
 TAKES = [("all", "Everything"), ("one", "One playlist, folder or song of the list, the next one each time"),
          ("songs", "Some songs, going on where it stopped the last time"),
          ("hours", "A new playlist for each hour, one song from each of the list in turn")]
-EVERY = [(1, "Every hour")] + [(n, f"Every {n} hours") for n in (2, 3, 4, 6, 8, 12, 24)]
+EVERY = [(1, "hour")] + [(n, f"{n} hours") for n in (2, 3, 4, 6, 8, 12, 24)]
 YEAR = [("all", "The whole year"), ("months", "Only in the months that are checked below"),
         ("dates", "Only from one date to another, every year")]
 STARTS = [("after", "When the song that is playing ends"), ("now", "At once, and what is playing fades out"),
@@ -547,7 +547,7 @@ def entry(window, now=None, last=None, rotation=False):
     start = _choice(STARTS, now["start"])
     _row(grid, 16, "It _begins", start)
     often = words.every(now)
-    often = _choice([(str(n), label) for n, label in EVERY + ([] if often in dict(EVERY) else [(often, f"Every {often} hours")])],
+    often = _choice([(str(n), label) for n, label in EVERY + ([] if often in dict(EVERY) else [(often, f"{often} hours")])],
                     str(often))
     _row(grid, 14, "A new playlist e_very", often)
 
