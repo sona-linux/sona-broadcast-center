@@ -26,6 +26,9 @@ ACTIONS = [
     # The show
     Action("broadcast", "_Go on air", ["Control+B"], "", "show",
            "Connects to your stations, so that listeners hear the show. The same key takes you off the air."),
+    Action("broadcast_checked", "_Broadcast to the selected stations", ["Control+Shift+G"], "", "show",
+           "Goes on the air at every station that is checked in your list, also at those that are missing while you are "
+           "on the air already. This key never takes you off the air."),
     Action("next", "Ne_xt song", ["Space"], "", "show", "Starts the next song now. What is playing fades out."),
     Action("stop", "_Stop", ["Control+BackSpace"], "", "show", "Stops everything that plays, fading out. You stay connected to your station."),
     Action("stop_now", "S_top at once", ["Control+Shift+BackSpace"], "", "show", "The same without fading."),
@@ -178,7 +181,8 @@ The first time, Control+B asks for the address and the password of your station.
 on the air" was said. When the connection is lost, that is said, and it is tried again by itself.
 You can have several stations. Control+Shift+B opens the list of them. Each station is a check box: Up and Down go from one to the \
 next, and Space checks those that should get your show. The button "Broadcast to the selected stations" sends it there, \
-to all at the same time, and so does Control+B in the main window. While you are on the air, a box counts at once. A \
+to all at the same time, and so do Control+B and Control+Shift+G in the main window. Control+Shift+G only starts: it \
+never takes you off the air. While you are on the air, a box counts at once. A \
 station has a name in your list that only you see, and another one for listeners, such as on a status page. Control+N adds a station, Enter changes one, and Delete \
 removes it. To hear or see a password, change the station and check "Show the password".
 

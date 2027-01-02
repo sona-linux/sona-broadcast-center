@@ -462,6 +462,12 @@ class Window(Gtk.ApplicationWindow):
         else:
             self.connect_station()
 
+    def act_broadcast_checked(self):
+        if self.settings["stations"]:
+            self.station_broadcast()
+        else:
+            self.station_add("_Go on air", self.connect_station)      # the first time
+
     def connect_station(self):
         self.engine.ask("broadcast", self.answered(said="Connecting. Wait until you hear that you are on the air."),
                         on=True)
@@ -519,11 +525,12 @@ class Window(Gtk.ApplicationWindow):
         self.engine.ask("station-use", answer, station=st["id"], on=on)
 
     def station_broadcast(self):
-        """The button in the list of stations."""
+        """To all that are checked and do not have the show yet. It never takes one off the air."""
         wanted = [st for st in self.settings["stations"] if st["use"]]
         there = {one["id"]: one["state"] for one in self.stream.get("stations") or []}
         if not wanted:
-            self.say("No station is checked. Space checks the one you are on.")
+            self.say("No station is checked. Space checks the one you are on." if self.stations
+                     else words.why("no-station-used"))
         elif all(there.get(st["id"]) == "on" for st in wanted):
             self.say(f"You are on the air at {words.both([words.called(st) for st in wanted])} already.")
         elif all(st["id"] in there for st in wanted):

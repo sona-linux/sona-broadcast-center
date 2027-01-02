@@ -52,6 +52,10 @@ all of them at the same time, and so does Control+B in the main window. When one
 of them is cut, the others go on. While you are on the air, a box counts at once:
 checking a station connects it, and before one loses the show you are asked.
 
+Control+Shift+G, in the main window and in the list, also sends the show to all
+that are checked. It only starts: it never takes you off the air. When you are on
+the air at some of them already, it adds those that are missing.
+
 Each station has two names. "Name in your list" is what you call it, and only you
 see it. The other is what listeners see, such as on a status page. Without a name
 in your list, the one for listeners is shown there. You can change your own name

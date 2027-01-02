@@ -120,3 +120,19 @@ func TestLabels(t *testing.T) {
 		t.Error(a)
 	}
 }
+
+// Going on the air again adds what is missing, and leaves the others alone.
+func TestBroadcastAddsTheMissing(t *testing.T) {
+	r := newRig(t)
+	r.s.aside = func(work func()) { go work() }
+	v := newServer(t, taken)
+	one, two := r.named(v, "x", "One"), r.named(v, "x", "Two")
+	r.s.connect(r.s.station(one))
+	r.until("stream-on")
+	before := r.s.streams[one]
+	r.must(request{Do: "broadcast", On: true})
+	if r.s.streams[one] != before || r.s.streams[two] == nil {
+		t.Error(r.s.streams)
+	}
+	r.must(request{Do: "broadcast"})
+}

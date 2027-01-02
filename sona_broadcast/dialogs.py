@@ -432,6 +432,10 @@ class Stations(Lines):
             lambda: [window.station_use(s) for s in self.things if s["id"] == number] and False))
         self.go_on = Gtk.Button(label="_Broadcast to the selected stations", use_underline=True)
         self.go_on.connect("clicked", lambda _b: window.station_broadcast())
+        group = Gtk.AccelGroup()        # the key of the main window, here too
+        self.add_accel_group(group)
+        self.go_on.add_accelerator("clicked", group, Gdk.KEY_g, Gdk.ModifierType.CONTROL_MASK | Gdk.ModifierType.SHIFT_MASK,
+                                   Gtk.AccelFlags.VISIBLE)
         self.get_content_area().pack_start(self.go_on, False, False, 0)
         self.go_on.show()
 
