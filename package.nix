@@ -53,12 +53,13 @@ stdenvNoCC.mkDerivation {
     runHook postInstall
   '';
 
+  # -P: nothing is loaded from the folder it happens to be started in.
   # The last of these: the icons of the buttons, and the list of file types,
   # for a small desktop that has neither.
   postFixup = ''
     makeWrapper ${python}/bin/python3 $out/bin/sona-broadcast \
       "''${gappsWrapperArgs[@]}" \
-      --add-flags "-m sona_broadcast" \
+      --add-flags "-P -m sona_broadcast" \
       --prefix PYTHONPATH : "$out/share/sona-broadcast" \
       --set-default SONA_BROADCAST_ENGINE ${lib.getExe engine} \
       --suffix PATH : ${lib.makeBinPath [ speechd ]} \

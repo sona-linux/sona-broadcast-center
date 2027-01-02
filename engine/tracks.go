@@ -121,7 +121,8 @@ func expand(paths []string) []string {
 			continue
 		}
 		var inside []string
-		filepath.WalkDir(p, func(f string, e os.DirEntry, err error) error {
+		// With a slash, a folder that is a link to another one is looked into too.
+		filepath.WalkDir(p+string(filepath.Separator), func(f string, e os.DirEntry, err error) error {
 			if err == nil && !e.IsDir() && soundFiles[strings.ToLower(filepath.Ext(f))] {
 				inside = append(inside, f)
 			}

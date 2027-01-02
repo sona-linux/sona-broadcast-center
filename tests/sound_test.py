@@ -4,7 +4,7 @@ happens when a device goes away in the middle of a show.
     tests/private.sh python3 tests/sound_test.py ENGINE PART
 
 The parts can run at the same time: show, busy, devices, no-microphone,
-restart, station. Songs, jingles, the voice and the screen reader are tones, so that a
+restart, station, record. Songs, jingles, the voice and the screen reader are tones, so that a
 recording tells who was heard."""
 
 import json
@@ -12,8 +12,10 @@ import os
 import signal
 import subprocess
 import sys
+import time
 
-from rig import (RATE, Engine, Heard, Sound, Station, check, finish, out, proved_private, song, start, wait_for)
+from rig import (RATE, Engine, Heard, Sound, Station, check, finish, out, proved_private, song, start, wait_for,
+                 decoded)
 
 VOICE, ONE, TWO, THREE, JINGLE, READER = 250, 400, 600, 800, 1000, 2500
 TONES = (VOICE, ONE, TWO, THREE, JINGLE, READER)
@@ -345,8 +347,59 @@ def station(program):
     check(server.PASSWORD not in command_lines, "the password is not in the log")
 
 
+def record(program):
+    """The file has what listeners hear, and is there also after a crash."""
+    s = Sound(("speakers",))
+    s.tone("mic_in", VOICE)
+    s.tone("speakers", READER)
+    settings(jingles={"1": song("jingle.wav", JINGLE, 1)}, record_as="flac")
+    e = Engine(program)
+    e.start()
+    e.ask("add", paths=[song("one.flac", ONE, 60), song("two.flac", TWO, 60)])
+    e.ask("next")
+    e.wait(0.5)
+    check(e.ask("record", on=True)["ok"], "a recording begins")
+    e.wait(1)
+    e.ask("listen", key=1)
+    e.wait(1.5)
+    e.ask("microphone", on=True)
+    e.wait(2)
+    e.ask("microphone", on=False)
+    e.wait(1)
+    e.ask("record", on=False)
+    done = e.note("recorded", 10)
+    check(done and os.path.dirname(done["file"]) == "/tmp/home/Music/Sona Broadcasts", "it is in the music folder", done)
+    h = Heard(decoded(done["file"], "recorded"), TONES)
+    check(about(h.length, done["seconds"], 0.03) and h.length > 5, "it is as long as is said", (h.length, done))
+    check(sum(b - a for a, b in h.when(ONE, 0.01)) > h.length - 0.1, "the song is in it without a gap", h.when(ONE, 0.01))
+    check(len(h.when(VOICE)) == 1, "and the voice", h.when(VOICE))
+    check(not h.when(READER, 0.002), "never the screen reader", h.when(READER, 0.002))
+    # The moment a voice begins or ends is a click, which has a little of every
+    # tone in it. What is listened to ahead would be there for a second.
+    edges = [x for stretch in h.when(VOICE) for x in stretch]
+    ahead = [(a, b) for a, b in h.when(JINGLE, 0.002) if not any(x - 0.05 < a and b < x + 0.05 for x in edges)]
+    check(not ahead, "nor what the person listens to ahead", (h.when(JINGLE, 0.002), edges))
+    for kind in ("mp3-192", "flac"):
+        e.ask("set", settings={"record_as": kind})
+        e.ask("record", on=True)
+        path = e.ask("hello")["air"]["recording"]["file"]
+        e.wait(4)
+        e.process.kill()
+        e.process.wait()
+        size = -1
+        while size != os.path.getsize(path):    # until its end is written
+            size = os.path.getsize(path)
+            e.process.poll()
+            time.sleep(0.5)
+        h = Heard(decoded(path, "crashed"), TONES)
+        check(h.length > 3, f"after a crash the {kind} recording is there", h.length)
+        e.told.clear()
+        e.start()
+
+
 if __name__ == "__main__":
     proved_private()
-    {"show": show, "busy": busy, "devices": devices, "no-microphone": no_microphone, "restart": restart, "station": station}[sys.argv[2]](
+    {"show": show, "busy": busy, "devices": devices, "no-microphone": no_microphone, "restart": restart, "station": station,
+     "record": record}[sys.argv[2]](
         sys.argv[1])
     finish()

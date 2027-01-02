@@ -30,7 +30,10 @@ class Window(Gtk.ApplicationWindow):
         self.air = {"automatic": True, "microphone": False, "jingles": []}
         self.jingles, self.settings = {}, {}
         self.stream = {"state": "off"}
+        self.record_folder = ""         # where recordings go when nobody chose a folder
         self.stations = None            # the list of stations, while it is open
+        self.schedule = []
+        self.schedule_list = None       # the same for the schedule
         self.entries = {}               # the entries of the menus, by their actions
         self.folder = None              # where files were chosen last
         self.sought = ""
@@ -197,7 +200,7 @@ class Window(Gtk.ApplicationWindow):
     def say(self, text):
         # From the window that has the keyboard: a screen reader may leave out
         # what the others say.
-        speech.say(self.stations or self, text)
+        speech.say(self.stations or self.schedule_list or self, text)
 
     def write(self, text, when=None):
         self.message_number += 1
@@ -237,7 +240,9 @@ class Window(Gtk.ApplicationWindow):
             return
         self.ready = True
         self.settings = h["settings"]
+        self.record_folder = h["record_folder"]
         self.show_buttons()
+        self.show_schedule(h["schedule"])
         self.show_stream(h["stream"])
         self.show_order(h["order"])
         self.jingles = {j["key"]: j for j in h["jingles"]}
@@ -251,7 +256,7 @@ class Window(Gtk.ApplicationWindow):
         following = self.next_line()
         if self.order_list.current() is None or not self.broken:
             self.order_list.go(self.air.get("line") or (following["id"] if following else None))
-        if self.air.get("line") or self.stream["state"] != "off":
+        if self.air.get("line") or self.air.get("recording") or self.stream["state"] != "off":
             self.say(self.what_is_going_on())
         elif not self.order:
             self.say("The running order is empty. Control+N adds songs, and Control+V pastes them from the file "
@@ -272,6 +277,8 @@ class Window(Gtk.ApplicationWindow):
             self.settings = what
             self.show_buttons()
             self.show_stations()
+        elif event == "schedule":
+            self.show_schedule(what)
         elif event == "stream":
             self.show_stream(what)
         elif event == "note":       # It comes before the running order that it changed.
@@ -300,7 +307,8 @@ class Window(Gtk.ApplicationWindow):
         self.broken = [t for t in self.broken if now - t < 60] + [now]
         if not why and len(self.broken) < 3:
             self.both("The sound part stopped, and what was playing with it. It is started again." + (
-                "" if self.stream["state"] == "off" else " You are off the air. Control+B connects you again."))
+                "" if self.stream["state"] == "off" else " You are off the air. Control+B connects you again.") + (
+                " It is not recorded any more." if self.air.get("recording") else ""))
             self.air = {"automatic": self.air["automatic"], "microphone": False, "jingles": []}
             self.engine.begin(self.hello)
             return
@@ -326,6 +334,7 @@ class Window(Gtk.ApplicationWindow):
         was, self.air = self.air, a
         if was.get("jingles") != a["jingles"]:
             self.show_jingles()
+        self.rename("record", "End the _recording" if a.get("recording") else "_Record")
         self.rename("talk", "Done tal_king" if a["microphone"] and not a.get("line") else "Tal_k")
         self.show_now()
 
@@ -343,6 +352,11 @@ class Window(Gtk.ApplicationWindow):
     def show_stations(self):
         if self.stations:
             self.stations.fill(self.settings["stations"], self.stream)
+
+    def show_schedule(self, schedule):
+        self.schedule = schedule
+        if self.schedule_list:
+            self.schedule_list.fill(schedule)
 
     def show_now(self):
         self.now.set_text(self.what_is_going_on())
@@ -369,6 +383,8 @@ class Window(Gtk.ApplicationWindow):
     def what_is_going_on(self):
         song, following = self.line(self.air.get("line")), self.next_line()
         out = [words.stream(self.stream)]
+        if self.air.get("recording"):
+            out.append("It is being recorded.")
         if song:
             left = self.air.get("left")
             out.append(f"Playing: {words.name(song)}" + (f", {words.left(left)} left." if left is not None else "."))
@@ -451,6 +467,40 @@ class Window(Gtk.ApplicationWindow):
                 [(False, "_Keep it"), (True, "_Remove it")]) is True:
             self.engine.ask("station-remove", self.answered(said=f"{name} is removed."), station=st["id"])
 
+    def act_schedule(self):
+        self.schedule_list = dialogs.Schedule(self)
+        self.schedule_list.fill(self.schedule)
+        self.schedule_list.start()
+        self.schedule_list = None
+
+    def entry_add(self):
+        got = dialogs.entry(self.schedule_list or self, last=self.folder)
+        if not got:
+            return
+
+        def added(a):
+            # The schedule with the new line comes right after this answer.
+            GLib.idle_add(lambda: self.schedule_list and self.schedule_list.show_new(a["entry"]) and False)
+            self.say("Added. " + words.next_entry([dict(got, on=True, name=got["name"] or "this entry")]))
+        self.engine.ask("entry", self.answered(added), settings=got)
+
+    def entry_change(self, e):
+        got = dialogs.entry(self.schedule_list or self, e)
+        if got:
+            self.engine.ask("entry", self.answered(said="Saved." + (
+                " " + words.next_entry([dict(got, on=True, name=got["name"] or e["name"])]) if e["on"]
+                else " It is switched off.")), entry=e["id"], settings=got)
+
+    def entry_use(self, e):
+        on = not e["on"]
+        self.engine.ask("entry-use", self.answered(said=f"{e['name']} is switched {'on' if on else 'off'}."),
+                        entry=e["id"], on=on)
+
+    def entry_remove(self, e):
+        if dialogs.ask(self.schedule_list or self, f"Remove {e['name']} from the schedule?", "Your files stay where they are.",
+                       [(False, "_Keep it"), (True, "_Remove it")]) is True:
+            self.engine.ask("entry-remove", self.answered(said=f"{e['name']} is removed."), entry=e["id"])
+
     def act_next(self):
         self.engine.ask("next", self.answered())
 
@@ -478,6 +528,10 @@ class Window(Gtk.ApplicationWindow):
         # Only tones, as for the microphone: words would go over the voice.
         self.engine.ask("talk", self.answered(lambda a: self.write(
             "Talk break. The microphone is open." if a["talking"] else "The talk break is over.")))
+
+    def act_record(self):
+        # The sound part says that it began, and how long it was.
+        self.engine.ask("record", self.answered(), on=not self.air.get("recording"))
 
     def act_time_left(self):
         song = self.line(self.air.get("line"))
@@ -816,7 +870,7 @@ class Window(Gtk.ApplicationWindow):
 
     def act_settings(self):
         def show(a):
-            got = dialogs.settings(self, self.settings, a)
+            got = dialogs.settings(self, self.settings, a, self.record_folder)
             if got is not None:
                 self.engine.ask("set", self.answered(said="Saved."), settings=got)
         self.engine.ask("devices", self.answered(show))
@@ -831,21 +885,34 @@ class Window(Gtk.ApplicationWindow):
         dialogs.show_help(self)
 
     def act_close(self):
+        on = self.ready and any(e["on"] for e in self.schedule)
         if self.ready and (self.air.get("line") or self.air["microphone"] or self.air["jingles"]
-                           or self.stream["state"] != "off"):
+                           or self.air.get("recording") or self.stream["state"] != "off"):
+            stop = "_Stop the show" + ("" if self.stream["state"] == "off" else " and go off the air")
             what = dialogs.ask(self, "The show is still running", "It can go on without this window. Open Sona Broadcast "
-                               "Center again to come back to it. The microphone is closed in any case.",
-                               [("on", "_Let the show go on"), ("stop", "_Stop the show" + (
-                                   "" if self.stream["state"] == "off" else " and go off the air"))])
-            if what is None:
-                return
+                               "Center again to come back to it. The microphone is closed in any case." + (
+                                   " The recording goes on too, until you end it or stop the show."
+                                   if self.air.get("recording") else ""),
+                               [("on", "_Let the show go on")] + (
+                                   [("stop", stop + ", and keep the schedule"), ("quit", "Stop the schedule _too")] if on
+                                   else [("stop", stop)]))
+        elif on:
+            what = dialogs.ask(self, "The schedule is switched on", words.next_entry(self.schedule) + " It can play without "
+                               "this window.", [("on", "_Keep the schedule running"),
+                                                ("quit", "_Stop it until I open this program again")])
+        else:
+            what = "on"
+        if what is None:
+            return
+        if self.ready:
             if self.air["microphone"]:
                 self.engine.ask("microphone", on=False)
-            if what == "stop":
+            if what in ("stop", "quit"):
                 self.engine.ask("stop")
+                if self.air.get("recording"):
+                    self.engine.ask("record", on=False)
                 self.engine.ask("broadcast", on=False)
-        if self.ready:
-            self.engine.ask("bye")
+            self.engine.ask("quit" if what == "quit" else "bye")
         self.engine.lost = lambda _why: None
         self.engine.close()
         self.destroy()

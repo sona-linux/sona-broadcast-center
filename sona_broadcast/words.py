@@ -5,6 +5,7 @@ Copyright (C) 2026 Chase and the Sona team. GPL-3.0-or-later.
 
 import datetime
 import os
+import re
 import time
 
 
@@ -41,8 +42,71 @@ def length(seconds):
 
 def time_of_day(when=None):
     """9:52 PM, or 21:52 where people write it like that."""
-    t = time.localtime(when)
+    return _shown(time.localtime(when))
+
+
+def _shown(t):
     return time.strftime("%-I:%M %p" if time.strftime("%p", t) else "%H:%M", t)
+
+
+def minute(n):
+    """A minute of the day, 0 to 1439, as a time."""
+    return _shown(datetime.datetime(2000, 1, 1, n // 60, n % 60).timetuple())
+
+
+def minute_of(typed):
+    """The minute of the day that somebody typed, or None: 6:30 PM, 6pm, 18:30, 1830, noon."""
+    typed = typed.strip().casefold()
+    if typed in ("noon", "midnight"):
+        return 720 if typed == "noon" else 0
+    m = re.fullmatch(r"(\d{1,2})(?:[:.]?(\d\d))?\s*(?:([ap])\.?m?\.?)?", typed)
+    if not m:
+        return None
+    hour, minutes = int(m[1]), int(m[2] or 0)
+    if m[3]:
+        if not 1 <= hour <= 12:
+            return None
+        hour = hour % 12 + (12 if m[3] == "p" else 0)
+    return hour * 60 + minutes if hour < 24 and minutes < 60 else None
+
+
+DAYS = ("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday")
+
+
+def days(some):
+    """The days of the week of an entry, 0 is Monday."""
+    known = {tuple(range(7)): "every day", tuple(range(5)): "Monday to Friday", (5, 6): "Saturday and Sunday"}
+    if tuple(some) in known:
+        return known[tuple(some)]
+    return "every " + both([DAYS[d] for d in some])
+
+
+def entry(e):
+    """A line of the schedule. The time comes first: that is what one looks for."""
+    n = len(e["paths"])
+    what = {"all": "everything", "one": f"one of {n} in turn", "songs": f"{count(e['count'], 'song')} each time"}[e["take"]]
+    start = {"after": "after the song that is playing", "now": "at once", "end": "at the end of the running order"}[e["start"]]
+    return (f"{'' if e['on'] else 'Off: '}{minute(e['minute'])}, {days(e['days'])}: {e['name']}, {what}"
+            f"{', mixed' if e['mix'] else ''}, {start}")
+
+
+def next_entry(schedule, now=None):
+    """What the schedule plays next, as a sentence, or ""."""
+    now = now or datetime.datetime.now()
+    best = None
+    for e in schedule:
+        for ahead in range(8):
+            day = now.date() + datetime.timedelta(ahead)
+            at = datetime.datetime.combine(day, datetime.time(e["minute"] // 60, e["minute"] % 60))
+            if e["on"] and day.weekday() in e["days"] and at > now:
+                if best is None or at < best[0]:
+                    best = at, ahead, e
+                break
+    if best is None:
+        return ""
+    at, ahead, e = best
+    day = {0: "today", 1: "tomorrow", 7: f"next {DAYS[at.weekday()]}"}.get(ahead, "on " + DAYS[at.weekday()])
+    return f"Next: {e['name']}, {day} at {minute(e['minute'])}."
 
 
 def when(stamp):
@@ -153,12 +217,22 @@ WHY = {
     "closed": "The connection was cut.",
     "encoder": "The sound could not be made ready for the station.",
     "talk-break": "That is a talk break. There is nothing to hear in it.",
+    "recording": "It is being recorded already.",
+    "not-recording": "Nothing is being recorded.",
+    "record-folder": "Nothing can be written in the folder for recordings. Control+Comma, the settings, can choose "
+                     "another one.",
+    "disk-full": "The disk is full.",
+    "recorder": "The recorder stopped.",
+    "gone-entry": "That entry of the schedule is not there any more.",
+    "no-days": "No day is chosen.",
+    "no-paths": "There is nothing to play in it yet.",
     "own-sound": "The computer uses its own sound as its microphone. Choose your microphone in the settings, "
                  "Control+Comma.",
 }
 
 UNDONE = {"add": "Adding is undone.", "open": "Opening is undone.", "remove": "Removing is undone.",
-          "clear": "The running order is back.", "move": "Moving is undone."}
+          "clear": "The running order is back.", "move": "Moving is undone.",
+          "schedule": "What the schedule added is taken out."}
 
 
 def why(reason):
@@ -186,6 +260,21 @@ def stream(s):
     if s["state"] == "retrying":
         return f"You are OFF the air, and it is tried again. {why(next((o.get('why') for o in some if o.get('why')), None))}"
     return "You are not on the air."
+
+
+def recorded(n):
+    """What is said about a recording, by what happened."""
+    what = n["what"]
+    name = os.path.splitext(os.path.basename(n.get("file", "")))[0]
+    if what == "recording":
+        return "Recording."
+    if what == "recorded":
+        return (f"Recorded {length(n.get('seconds', 0))}. It is called {name}, in the folder "
+                f"{os.path.basename(os.path.dirname(n['file']))}.")
+    if what == "record-gaps":
+        return "The disk is too slow. Some of the sound is missing in the recording."
+    return f"It is NOT recorded{' any more' if name else ''}. {why(n.get('why'))}" + (
+        f" What was recorded until then is in {name}." if name else "")
 
 
 def both(names):
@@ -245,6 +334,18 @@ def note(n, automatic=True):
                  "stream-still": f"Still off the air. {because} It is tried again.",
                  "stream-refused": f"Not on the air at {at}. {because} Control+Shift+B opens your stations.",
                  "stream-losing": f"The internet is too slow. Listeners of {at} are missing some of the sound."}[what],) * 2
+    if what.startswith("record"):
+        return (recorded(n),) * 2
+    if what == "scheduled":
+        words = f"From the schedule: {n['entry']}, {count(n['count'], 'song')}, {length(n.get('seconds', 0))}."
+        return (words + (" Space starts it." if n.get("why") == "waits" else ""),) * 2
+    if what == "schedule-empty":
+        return (f"The schedule found nothing to play in {n['entry']}.",) * 2
+    if what == "schedule-missed":
+        return (f"The schedule missed {n['entry']}, at {time_of_day(when(n['at']))}: the computer slept, or its clock "
+                "was set.",) * 2
+    if what == "unreadable-schedule":
+        return (f"The schedule could not be read. The old file is now {os.path.basename(n.get('why', ''))}.",) * 2
     if what == "listen-over":
         return "", ""
     if what == "mic-again":

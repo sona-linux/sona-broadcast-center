@@ -16,12 +16,12 @@ import (
 
 // Protocol goes up by one when the window and the engine would no longer
 // understand each other.
-const Protocol = 4
+const Protocol = 6
 
 // The window talks to the engine over a socket, one line of JSON for each
 // thing. It asks {"id": 1, "do": "next"} and is answered {"id": 1, "ok": true}
 // or {"id": 1, "ok": false, "why": "end"}. After "hello" it is also told what
-// happens, as {"event": "order" | "air" | "jingles" | "settings" | "stream" | "note"}.
+// happens, as {"event": "order" | "air" | "jingles" | "settings" | "stream" | "schedule" | "note"}.
 type request struct {
 	ID       int64           `json:"id"`
 	Do       string          `json:"do"`
@@ -39,6 +39,7 @@ type request struct {
 	Settings json.RawMessage `json:"settings"`
 	Password *string         `json:"password"`
 	Station  int64           `json:"station"`
+	Entry    int64           `json:"entry"`
 }
 
 type reply map[string]any
@@ -175,6 +176,16 @@ func withStation(f func(s *Show, st *Station, r *request) reply) func(*Show, *cl
 	})
 }
 
+func withEntry(f func(s *Show, e *Entry, r *request) reply) func(*Show, *client, *request, func(reply)) reply {
+	return simple(func(s *Show, r *request) reply {
+		e := s.entry(r.Entry)
+		if e == nil {
+			return refused("gone-entry")
+		}
+		return f(s, e, r)
+	})
+}
+
 func simple(f func(s *Show, r *request) reply) func(*Show, *client, *request, func(reply)) reply {
 	return func(s *Show, _ *client, r *request, _ func(reply)) reply { return f(s, r) }
 }
@@ -186,7 +197,7 @@ func init() {
 		"hello": func(s *Show, c *client, _ *request, _ func(reply)) reply {
 			s.windows[c] = true
 			return reply{"ok": true, "protocol": Protocol, "order": s.orderNow(), "air": s.airNow(),
-				"jingles": s.jinglesNow(), "settings": s.set, "stream": s.streamNow(), "notes": s.notes}
+				"jingles": s.jinglesNow(), "settings": s.set, "record_folder": usualRecordFolder(), "stream": s.streamNow(), "schedule": s.scheduleNow(), "notes": s.notes}
 		},
 		"bye": func(s *Show, c *client, _ *request, _ func(reply)) reply {
 			delete(s.windows, c) // The show goes on without a window, as the person wants.
@@ -248,6 +259,12 @@ func init() {
 			}
 			return outcome(s.goOnAir())
 		}),
+		"record": simple(func(s *Show, r *request) reply {
+			if r.On {
+				return outcome(s.record(false))
+			}
+			return outcome(s.recordStop())
+		}),
 		"station":        simple(func(s *Show, r *request) reply { return s.changeStation(r) }), // a new one with station 0
 		"station-use":    withStation((*Show).useStation),
 		"station-remove": withStation((*Show).removeStation),
@@ -255,6 +272,11 @@ func init() {
 		"station-password": withStation(func(s *Show, st *Station, _ *request) reply {
 			return reply{"ok": true, "password": s.passwords[st.key()]}
 		}),
+
+		// the schedule
+		"entry":        simple(func(s *Show, r *request) reply { return s.changeEntry(r) }), // a new one with entry 0
+		"entry-use":    withEntry((*Show).useEntry),
+		"entry-remove": withEntry((*Show).removeEntry),
 
 		// the running order
 		"add": func(s *Show, _ *client, r *request, answer func(reply)) reply {
@@ -545,6 +567,9 @@ func (s *Show) orderNow() reply {
 func (s *Show) airNow() reply {
 	tenth := func(x float64) float64 { return math.Round(x*10) / 10 }
 	a := reply{"automatic": s.automatic, "microphone": s.micOn}
+	if s.recorder != nil {
+		a["recording"] = reply{"file": s.recorder.path, "since": s.recorder.began}
+	}
 	if s.cur != nil {
 		a["line"] = s.cur.line.ID
 		a["position"] = tenth(s.cur.voice.Position())
@@ -591,6 +616,7 @@ func (s *Show) flush() {
 			{"jingles", s.newJingles, func() any { return s.jinglesNow() }},
 			{"settings", s.newSet, func() any { return s.set }},
 			{"stream", s.newStream, func() any { return s.streamNow() }},
+			{"schedule", s.newSchedule, func() any { return s.scheduleNow() }},
 			{"air", s.newAir || moving, func() any { return s.airNow() }},
 		} {
 			if !e.is {
@@ -606,4 +632,5 @@ func (s *Show) flush() {
 		s.airSent = now
 	}
 	s.newOrder, s.newJingles, s.newSet, s.newAir, s.newStream = false, false, false, false, false
+	s.newSchedule = false
 }
