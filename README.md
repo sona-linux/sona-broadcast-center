@@ -25,6 +25,20 @@ a terminal: `sona add sona-broadcast-center`. Control+H in the window lists ever
 - Two short beeps, which only you hear, come 10 seconds before a song ends. The
   settings (Control+Comma) change that, from never to 2 minutes.
 
+## Leaving a stream alone
+
+Control+Shift+M mutes the show on this computer. Your stations, a recording and
+the output for the finished show still get everything. The same key lets you
+hear it again. It stays muted until then, also when the program was closed.
+
+While a song plays and you are in another window, or have closed this one, a
+quiet beep comes every 5 seconds. It is low at the beginning of a song and high
+at its end. No beeps mean that no song is playing. In the program's own window
+there are none. Only you hear them, also when the show is muted.
+
+Control+Shift+P switches these beeps off and on. The settings change how often
+they come, from every second to once a minute.
+
 ## On the air
 
 Control+B goes on air. The first time it asks for the address and the password

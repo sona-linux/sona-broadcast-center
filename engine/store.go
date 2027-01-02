@@ -28,13 +28,18 @@ type Settings struct {
 	RecordAs     string `json:"record_as"`     // a key of recordings
 	RecordOnAir  bool   `json:"record_on_air"` // each broadcast is recorded by itself
 
-	ScheduleOff   bool    `json:"schedule_off"`   // the whole schedule rests
+	ScheduleOff     bool    `json:"schedule_off"`     // the whole schedule rests
+	Muted           bool    `json:"muted"`            // the person does not hear the show
+	ProgressBeeps   bool    `json:"progress_beeps"`   // while a song plays and no window is in front
+	ProgressSeconds float64 `json:"progress_seconds"` // between two of them
+
 	KeepPlaylists float64 `json:"keep_playlists"` // days until a playlist that was made for an hour is deleted; 0 is never
 }
 
 func defaults() Settings {
 	return Settings{Fade: 1.5, UnderVoice: 25, EndWarning: 10, MicReminder: 120,
-		Jingles: map[string]string{}, RecordAs: "mp3-192", KeepPlaylists: 7}
+		Jingles: map[string]string{}, RecordAs: "mp3-192", KeepPlaylists: 7,
+		ProgressBeeps: true, ProgressSeconds: 5}
 }
 
 // tidy brings numbers that make no sense back to where they do.
@@ -44,6 +49,7 @@ func (s *Settings) tidy() {
 	s.UnderVoice = min(max(s.UnderVoice, 0), 100)
 	s.EndWarning = min(max(s.EndWarning, 0), 120)
 	s.MicReminder = min(max(s.MicReminder, 0), 3600)
+	s.ProgressSeconds = min(max(s.ProgressSeconds, 1), 60)
 	s.KeepPlaylists = min(max(s.KeepPlaylists, 0), 365)
 	if _, known := recordings[s.RecordAs]; !known {
 		s.RecordAs = defaults().RecordAs

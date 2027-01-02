@@ -12,7 +12,7 @@ import subprocess
 
 from gi.repository import GLib
 
-PROTOCOL = 8
+PROTOCOL = 9
 PROGRAM = os.environ.get("SONA_BROADCAST_ENGINE", "sona-broadcast-engine")
 WAIT = 10.0             # seconds that a new sound part may take until it answers
 STEP = 30               # milliseconds between two tries

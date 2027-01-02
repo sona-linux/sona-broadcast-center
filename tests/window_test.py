@@ -4,7 +4,7 @@ the real file manager (Caja).
     tests/private.sh python3 tests/window_test.py PROGRAM PART
 
 The parts can run at the same time: show, paste, jingles, crash, station,
-breaks, record, schedule, rotation, folders. What the
+breaks, record, schedule, rotation, folders, mute. What the
 window gives the screen reader to say is in a log; what is true is asked from
 the engine, as a second window would."""
 
@@ -669,6 +669,77 @@ def folders(program):
     p.terminate()
 
 
+def mute(program):
+    """The show is muted here and goes on for listeners, and beeps tell that a
+    song plays while the person is in another window."""
+    s, d, p, e = begin(program)
+    d.hears("The running order is empty")
+    e.ask("set", settings={"progress_seconds": 1, "end_warning": 0})
+    e.ask("add", paths=[song("long.flac", 400, 90, title="long")])
+    os.makedirs("/tmp/Other place")
+    start("caja", "--no-desktop", "--browser", "/tmp/Other place", log="caja.log")
+    d.front("Other place")
+    time.sleep(1)
+    d.front("Sona Broadcast Center")
+    path = s.record("speakers")
+    marks = {}
+
+    def during(name, seconds=3.5):
+        time.sleep(0.8)         # until the sound that was there before is over
+        begin_ = os.path.getsize(path) / 8 / 48000
+        time.sleep(seconds)
+        marks[name] = begin_, os.path.getsize(path) / 8 / 48000 - 0.1
+    d.key("space")
+    during("heard")
+    d.key("ctrl+shift+m")
+    d.hears("Muted on this computer. Your stations and a recording still get the show.")
+    during("muted")
+    d.key("ctrl+i")
+    d.hears("The show is muted on this computer.")
+    d.key("ctrl+comma", wait=1)
+    check(d.windows("Settings"), "the settings are open")
+    high = out("xdotool", "getwindowgeometry", "--shell", d.windows("Settings")[-1])
+    check(int(high.split("HEIGHT=")[1].split()[0]) < 690, "and not higher than a small screen", high)
+    during("in a dialog")
+    d.key("Escape", "F10", wait=0.5)
+    during("in a menu")
+    d.key("Escape", "Escape", wait=0.3)
+    d.front("Other place")
+    during("elsewhere", 5.5)
+    d.front("Sona Broadcast Center")
+    during("back")
+    d.key("ctrl+shift+p")
+    d.hears("Progress beeps are off.")
+    d.front("Other place")
+    during("switched off")
+    d.front("Sona Broadcast Center")
+    d.key("ctrl+shift+p")
+    d.hears("Progress beeps are on.")
+    d.key("ctrl+q", wait=0.8)
+    d.key("alt+l", wait=0.5)
+    check(wait_for(lambda: p.poll() is not None, 5), "the window is closed, and the show goes on")
+    during("without the window", 5.5)
+    start(program, log="window.log")
+    d.front("Sona Broadcast Center")
+    d.hears("The show is muted on this computer.")
+    d.key("ctrl+shift+m")
+    d.hears("You hear the show again.")
+    during("heard again")
+    h = Heard(path, (400,))
+
+    def sounds(name):
+        a, b = marks[name]
+        quiet = h.quiet(a, b, 0.005)
+        return len(quiet) - 1 if quiet else None      # the sounds between the silences
+    for name in ("heard", "heard again"):
+        check(h.level(400, *marks[name]) > 0.05, f"{name}: the song", h.level(400, *marks[name]))
+    for name in ("muted", "in a dialog", "in a menu", "back", "switched off"):
+        check(sounds(name) == 0, f"{name}: silence", (sounds(name), h.quiet(*marks[name], 0.005)))
+    for name in ("elsewhere", "without the window"):
+        check(4 <= (sounds(name) or 0) <= 6, f"{name}: a beep each second", (sounds(name), h.quiet(*marks[name], 0.005)))
+    check(e.ask("hello")["air"].get("line"), "the song played all the time")
+
+
 def engine_pid():
     for n in os.listdir("/proc"):
         if n.isdigit():
@@ -684,5 +755,5 @@ def engine_pid():
 if __name__ == "__main__":
     proved_private()
     {"show": show, "paste": paste, "jingles": jingles, "crash": crash, "station": station, "breaks": breaks,
-     "record": record, "schedule": schedule, "rotation": rotation, "folders": folders}[sys.argv[2]](os.path.realpath(sys.argv[1]))
+     "record": record, "schedule": schedule, "rotation": rotation, "folders": folders, "mute": mute}[sys.argv[2]](os.path.realpath(sys.argv[1]))
     end()

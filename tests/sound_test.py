@@ -24,7 +24,7 @@ TONES = (VOICE, ONE, TWO, THREE, JINGLE, READER)
 def settings(**some):
     os.makedirs("/tmp/home/config/sona-broadcast", exist_ok=True)
     with open("/tmp/home/config/sona-broadcast/settings.json", "w") as f:
-        json.dump(some, f)
+        json.dump({"progress_beeps": False, **some}, f)    # Beeps would be taken for songs.
 
 
 class Tape:

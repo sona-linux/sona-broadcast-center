@@ -128,6 +128,11 @@ type Show struct {
 	micQuiet                      bool // it was already said that only silence comes from it
 	micAgain                      bool // it stopped, and was opened once more
 
+	progress struct { // the last progress beep
+		at    time.Time
+		voice *Voice
+		place float64 // in the song
+	}
 	endTold    *Voice    // the song whose end was already announced
 	quietSince time.Time // since when nothing followed the last song
 	outputs    map[string]*retry
@@ -226,6 +231,7 @@ func (s *Show) Load() {
 		}
 	}
 	s.mix.SetLevels(float32(s.set.UnderVoice/100), s.set.HearMic)
+	s.mix.Mute(s.set.Muted)
 }
 
 func (s *Show) newID() int64 {
@@ -1035,6 +1041,7 @@ func (s *Show) tick() {
 	s.watchParts()
 	s.watchSchedule(now)
 	s.warn(now)
+	s.beepProgress(now)
 	if l := s.upNext(); l != s.nextSeen {
 		s.nextSeen = l
 		if l != nil && !l.isBreak() && s.cur != nil {
@@ -1054,6 +1061,39 @@ func (s *Show) tick() {
 	if len(s.windows) == 0 && idle && now.Sub(s.aloneSince) > aloneFor {
 		s.over = true
 	}
+}
+
+// beepProgress lets the person hear that a song plays while they work in
+// another window, or have closed this one. The beeps rise with the song. When
+// nothing plays, or a song does not go on, there are none.
+func (s *Show) beepProgress(now time.Time) {
+	p := &s.progress
+	if !s.set.ProgressBeeps || s.cur == nil {
+		return
+	}
+	if since := now.Sub(p.at); since >= 0 && since < time.Duration(s.set.ProgressSeconds*float64(time.Second)) {
+		return
+	}
+	for c := range s.windows {
+		if c.front {
+			return
+		}
+	}
+	place := s.cur.voice.Position()
+	if p.voice == s.cur.voice && place == p.place {
+		return
+	}
+	p.at, p.voice, p.place = now, s.cur.voice, place
+	s.mix.Add(NewBeep(50, progressPitch(place, s.cur.line.Length), 0.12))
+}
+
+// progressPitch rises by three octaves from the beginning of a song to its end.
+// The end warning is two beeps of the same pitch, and louder.
+func progressPitch(place, length float64) float64 {
+	if length <= 0 {
+		return 440
+	}
+	return 220 * math.Pow(2, 3*min(max(place/length, 0), 1))
 }
 
 // endBeep is the pitch of the two beeps before the end of a song.

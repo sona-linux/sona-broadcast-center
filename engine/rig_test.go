@@ -61,7 +61,7 @@ func rigIn(t *testing.T) *rig {
 	r.s.aloneSince = start
 	r.s.playlistFolder, r.s.sayEvery, r.s.quiet = filepath.Join(dir, "playlists"), 0, 0
 	here, _ := net.Pipe()
-	r.window = &client{conn: here, out: make(chan []byte, 100000)}
+	r.window = &client{front: true, conn: here, out: make(chan []byte, 100000)}
 	r.s.windows[r.window] = true
 	t.Cleanup(func() {
 		for _, v := range r.s.mix.voices {

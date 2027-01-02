@@ -40,6 +40,7 @@ class Window(Gtk.ApplicationWindow):
         self.down = set()               # keys that are held
         self.waiting = []               # for the next running order
         self.ready = False
+        self.front = None               # whether the person is in this program, as the sound part knows it
         self.broken = []                # when the sound part went away
         self.session = f"{os.getpid()}-{time.time()}"
         self.board = Clipboard(self)
@@ -48,6 +49,7 @@ class Window(Gtk.ApplicationWindow):
         self.connect("key-press-event", self.on_key)
         self.connect("key-release-event", self.on_release)
         self.connect("focus-out-event", lambda *_a: self.down.clear())
+        GLib.timeout_add(300, self.watch_front)
         self.connect("delete-event", lambda *_a: self.act_close() or True)
         self.show_all()
         self.show_buttons()
@@ -228,6 +230,16 @@ class Window(Gtk.ApplicationWindow):
                 self.say(said)
         return answer
 
+    def watch_front(self):
+        """Tells the sound part whether the person is in this program, in any
+        of its windows. It is asked, as no signal covers a question or a list
+        of files that is open."""
+        front = any(w.is_active() for w in Gtk.Window.list_toplevels())
+        if self.ready and front != self.front:
+            self.front = front
+            self.engine.ask("front", on=front)
+        return True
+
     # ----- what the sound part tells -----
 
     def hello(self, h):
@@ -238,7 +250,8 @@ class Window(Gtk.ApplicationWindow):
             self.engine.close()
             self.destroy()
             return
-        self.ready = True
+        self.ready, self.front = True, None
+        self.watch_front()
         self.settings = h["settings"]
         self.record_folder, self.playlist_folder = h["record_folder"], h["playlist_folder"]
         self.show_buttons()
@@ -247,6 +260,7 @@ class Window(Gtk.ApplicationWindow):
         self.show_order(h["order"])
         self.jingles = {j["key"]: j for j in h["jingles"]}
         self.show_air(h["air"])
+        self.show_switches()
         self.show_jingles()
         if not self.messages:
             for n in h["notes"] or []:
@@ -260,9 +274,9 @@ class Window(Gtk.ApplicationWindow):
             self.say(self.what_is_going_on())
         elif not self.order:
             self.say("The running order is empty. Control+N adds songs, and Control+V pastes them from the file "
-                     "manager. Control+H is the help.")
+                     "manager. Control+H is the help." + self.muted())
         else:
-            self.say(f"{words.count(sum(1 for e in self.order[self.position:] if e['path']), 'song')} to come. Nothing is playing.")
+            self.say(f"{words.count(sum(1 for e in self.order[self.position:] if e['path']), 'song')} to come. Nothing is playing." + self.muted())
 
     def told(self, event, message):
         what = message.get(event)
@@ -275,6 +289,7 @@ class Window(Gtk.ApplicationWindow):
             self.show_jingles()
         elif event == "settings":
             self.settings = what
+            self.show_switches()
             self.show_buttons()
             self.show_schedule(self.schedule)
             self.show_stations()
@@ -360,6 +375,11 @@ class Window(Gtk.ApplicationWindow):
         if self.schedule_list:
             self.schedule_list.fill(schedule)
 
+    def show_switches(self):
+        self.rename("mute", "_Unmute the show here" if self.settings.get("muted") else "M_ute the show here")
+        self.rename("progress", "Switch the _progress beeps " + ("off" if self.settings.get("progress_beeps") else "on"))
+        self.show_now()
+
     def show_now(self):
         self.now.set_text(self.what_is_going_on())
 
@@ -382,6 +402,9 @@ class Window(Gtk.ApplicationWindow):
             self.say("The running order is empty.")
         return e
 
+    def muted(self):
+        return " The show is muted on this computer." if self.settings.get("muted") else ""
+
     def what_is_going_on(self):
         song, following = self.line(self.air.get("line")), self.next_line()
         out = [words.stream(self.stream)]
@@ -400,9 +423,19 @@ class Window(Gtk.ApplicationWindow):
         if not self.air["automatic"]:
             out.append("Automatic is off.")
         out.append("The microphone is OPEN." if self.air["microphone"] else "The microphone is closed.")
-        return " ".join(out)
+        return " ".join(out) + self.muted()
 
     # ----- the show -----
+
+    def act_mute(self):
+        on = not self.settings.get("muted")
+        self.engine.ask("set", self.answered(said="Muted on this computer. Your stations and a recording still get the show."
+                                             if on else "You hear the show again."), settings={"muted": on})
+
+    def act_progress(self):
+        on = not self.settings.get("progress_beeps")
+        self.engine.ask("set", self.answered(said="Progress beeps are on. You hear them in other windows, while a song plays."
+                                             if on else "Progress beeps are off."), settings={"progress_beeps": on})
 
     def act_broadcast(self):
         if self.stream["state"] == "on" and dialogs.ask(

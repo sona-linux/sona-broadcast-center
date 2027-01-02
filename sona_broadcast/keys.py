@@ -38,6 +38,9 @@ ACTIONS = [
            "you are done: the microphone closes and the next song starts."),
     Action("record", "_Record", ["Control+R"], "", "show",
            "Records what listeners hear into a file, and ends the recording. You need not be on the air for it."),
+    Action("mute", "M_ute the show here", ["Control+Shift+M"], "", "show",
+           "You do not hear the show on this computer any more, for when you leave it alone. Your stations and a "
+           "recording go on as before. The same key lets you hear it again."),
     Action("time_left", "Time _left", ["Control+T"], "", "show", "How much of this song is left."),
     Action("status", "_What is going on", ["Control+I"], "", "show",
            "Whether you are on the air, what is playing, what comes next, and whether the microphone is open."),
@@ -90,6 +93,8 @@ ACTIONS = [
            "Songs, folders and playlists that play by themselves, every day or on some days, at the time you choose."),
     Action("schedule_use", "Switch the schedule _off", ["Control+Shift+D"], "", "rest",
            "For a show with your own playlists. The same key switches it on again, and then playlists are made again."),
+    Action("progress", "Switch the _progress beeps off", ["Control+Shift+P"], "", "rest",
+           "Quiet beeps that only you hear, while a song plays and you are in another window. They rise with the song."),
     Action("settings", "S_ettings", ["Control+Comma"], "", "rest",
            "The headphones, the microphone, how songs follow each other, and what is said."),
     Action("all_buttons", "Show all _buttons", ["Control+Shift+K"], "", "rest",
@@ -110,7 +115,7 @@ SIMPLE = {"broadcast", "record", "talk", "talk_break", "next", "stop", "micropho
 
 # Keys that do not repeat while they are held down.
 ONCE = {"broadcast", "record", "talk", "station", "all_buttons", "next", "stop", "stop_now", "automatic", "microphone", "play", "play_now", "jingle", "listen", "listen_end",
-        "clear", "copy", "pick_up", "paste", "talk_break", "undo", "choose_jingle", "to_key", "close", "help", "settings", "schedule", "schedule_use"}
+        "clear", "copy", "pick_up", "paste", "talk_break", "undo", "choose_jingle", "to_key", "close", "help", "settings", "schedule", "schedule_use", "mute", "progress"}
 
 NAMES = {"space": "Space", "MenuKB": "Menu", "Return": "Enter", "KP_Enter": "Enter", "ISO_Enter": "Enter", "comma": "Comma",
          "KP_Delete": "Delete", "KP_Up": "Up", "KP_Down": "Down", "KP_Left": "Left",
@@ -206,6 +211,15 @@ they are made again, and it goes into the hour that is running.
 
 Two short beeps mean that the song ends in 10 seconds. Only you hear them. In the settings you can make that up to 2 \
 minutes, or switch it off.
+
+Control+Shift+M mutes the show on this computer, for when you leave a stream running by itself. Your stations and a \
+recording still get everything. It stays muted until you press the key again, also after the program was closed. Beeps \
+and what you listen to ahead are still heard.
+
+While a song plays and you are in another window, a quiet beep comes every 5 seconds. It rises with the song: low at the \
+beginning, high at the end. No beeps mean that no song is playing. Only you hear them, also when the show is muted or \
+this window is closed. In this window there are none. Control+Shift+P switches them off and on, and the settings \
+change how often they come.
 
 The window has these parts. Tab and Shift+Tab go from one to the next, and in a row of buttons Left and Right go from \
 button to button.

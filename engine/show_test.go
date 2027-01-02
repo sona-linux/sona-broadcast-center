@@ -630,3 +630,95 @@ func TestPlacingSeveral(t *testing.T) {
 		t.Errorf("a line that is gone is answered %v", a)
 	}
 }
+
+// loud gives the stretches in which something is heard in a mix.
+func loud(mix []float32, from, to float64) (parts [][2]float64) {
+	last := -1.0
+	for i := int(from * Rate); i < int(to*Rate) && i < len(mix); i++ {
+		if math.Abs(float64(mix[i])) < 0.01 {
+			continue
+		}
+		now := float64(i) / Rate
+		if last < 0 || now-last > 0.02 {
+			parts = append(parts, [2]float64{now, now})
+		}
+		parts[len(parts)-1][1], last = now, now
+	}
+	return parts
+}
+
+// Muted, the person hears nothing of the show, and everyone else all of it.
+func TestMute(t *testing.T) {
+	r, dir := newRig(t), t.TempDir()
+	r.add(song(t, dir, "one", 20, 0.1, 0), song(t, dir, "two", 20, 0.2, 0))
+	r.must(request{Do: "next"})
+	r.play(2)
+	r.must(request{Do: "set", Settings: []byte(`{"muted": true}`)})
+	r.play(3)
+	steady(t, "what listeners hear", r.program, 0.1, 4.9, 0.1)
+	steady(t, "what the person hears", r.monitor, 0.1, 1.9, 0.1)
+	steady(t, "the muted show", r.monitor, 2.3, 4.9, 0)
+	r.must(request{Do: "listen", Line: r.line("two")})
+	from := r.seconds()
+	r.play(1)
+	steady(t, "listening ahead", r.cue, from+0.3, from+0.9, 0.2)
+	r.must(request{Do: "listen-stop"})
+	// It stays so when the program ends.
+	again := NewShow(NewMixer(), r.s.settingsFile, r.s.keptFile)
+	again.Load()
+	if !again.set.Muted || !again.mix.muted {
+		t.Error("it is not muted after a restart")
+	}
+	r.must(request{Do: "set", Settings: []byte(`{"muted": false}`)})
+	from = r.seconds()
+	r.play(1)
+	steady(t, "the show that is heard again", r.monitor, from+0.3, from+0.9, 0.1)
+	steady(t, "what listeners hear", r.program, 0.1, from+0.9, 0.1)
+}
+
+func TestProgressBeeps(t *testing.T) {
+	r, dir := newRig(t), t.TempDir()
+	r.must(request{Do: "set", Settings: []byte(`{"end_warning": 0, "muted": true}`)})
+	r.add(song(t, dir, "one", 40, 0.1, 0))
+	r.must(request{Do: "next"})
+	r.play(11)
+	if at := loud(r.cue, 0, 11); len(at) != 0 {
+		t.Error("it beeps in the window", at)
+	}
+	r.must(request{Do: "front"})
+	from := r.seconds()
+	r.play(16)
+	at := loud(r.cue, from, from+16)
+	if len(at) != 4 || math.Abs(at[1][0]-at[0][0]-5) > 0.1 || math.Abs(at[3][0]-at[2][0]-5) > 0.1 || at[0][1]-at[0][0] > 0.06 {
+		t.Fatal(at)
+	}
+	steady(t, "the program under the beeps", r.program, 0.1, from+16, 0.1)
+	r.must(request{Do: "front", On: true})
+	from = r.seconds()
+	r.play(6)
+	if at := loud(r.cue, from, from+6); len(at) != 0 {
+		t.Error("it beeps again in the window", at)
+	}
+	// Also when the window is closed, and not after the last song.
+	r.must(request{Do: "front"})
+	r.play(40 - r.seconds() + 0.5)
+	from = r.seconds()
+	r.play(7)
+	at = slices.DeleteFunc(loud(r.cue, from, from+7), func(p [2]float64) bool { return p[1]-p[0] > 0.06 })
+	if r.s.cur != nil || len(at) != 0 { // The longer one warns that the show is silent.
+		t.Error("it beeps, and nothing plays", at)
+	}
+	r.must(request{Do: "set", Settings: []byte(`{"progress_beeps": false}`)})
+	r.must(request{Do: "play", Line: r.line("one")})
+	from = r.seconds()
+	r.play(7)
+	if at := loud(r.cue, from, from+7); len(at) != 0 {
+		t.Error("switched off, it beeps", at)
+	}
+	if a, b, c := progressPitch(0, 100), progressPitch(50, 100), progressPitch(100, 100); a != 220 || b <= a || c != 1760 {
+		t.Error(a, b, c)
+	}
+	if progressPitch(5, 0) != 440 {
+		t.Error("a song of unknown length")
+	}
+}

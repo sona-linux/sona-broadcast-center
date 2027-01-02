@@ -138,12 +138,17 @@ func NewMemoryVoice(sound []float32, bus Bus) *Voice {
 }
 
 // NewTones makes short beeps for the person, one after the other.
-func NewTones(ms int, tones ...float64) *Voice {
+func NewTones(ms int, tones ...float64) *Voice { return beeps(ms, 0.25, tones) }
+
+// NewBeep is a single one, as loud as it is told.
+func NewBeep(ms int, tone, loud float64) *Voice { return beeps(ms, loud, []float64{tone}) }
+
+func beeps(ms int, loud float64, tones []float64) *Voice {
 	frames, edge := Rate*ms/1000, Rate/200
 	var s []float32
 	for _, freq := range tones {
 		for i := range frames {
-			g := 0.25 * min(1, float64(i)/float64(edge), float64(frames-i)/float64(edge))
+			g := loud * min(1, float64(i)/float64(edge), float64(frames-i)/float64(edge))
 			x := float32(g * math.Sin(2*math.Pi*freq*float64(i)/Rate))
 			s = append(s, x, x)
 		}

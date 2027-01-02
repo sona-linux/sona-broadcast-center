@@ -16,7 +16,7 @@ import (
 
 // Protocol goes up by one when the window and the engine would no longer
 // understand each other.
-const Protocol = 8
+const Protocol = 9
 
 // The window talks to the engine over a socket, one line of JSON for each
 // thing. It asks {"id": 1, "do": "next"} and is answered {"id": 1, "ok": true}
@@ -46,8 +46,9 @@ type reply map[string]any
 
 // client is a window that is connected.
 type client struct {
-	conn net.Conn
-	out  chan []byte
+	conn  net.Conn
+	out   chan []byte
+	front bool // the person is in it
 }
 
 func (c *client) send(v any) {
@@ -202,6 +203,11 @@ func init() {
 		"bye": func(s *Show, c *client, _ *request, _ func(reply)) reply {
 			delete(s.windows, c) // The show goes on without a window, as the person wants.
 			s.aloneSince = s.now()
+			return reply{"ok": true}
+		},
+		// Whether the person is in this window: then there are no progress beeps.
+		"front": func(s *Show, c *client, r *request, _ func(reply)) reply {
+			c.front = r.On
 			return reply{"ok": true}
 		},
 		"quit": simple(func(s *Show, _ *request) reply {
@@ -502,6 +508,7 @@ func (s *Show) change(some json.RawMessage) reply {
 	s.set, s.newSet = set, true
 	s.saveSettings()
 	s.mix.SetLevels(float32(set.UnderVoice/100), set.HearMic)
+	s.mix.Mute(set.Muted)
 	for _, o := range []struct{ name, was, is string }{{"monitor", was.HearOn, set.HearOn},
 		{"cue", was.ListenOn, set.ListenOn}, {"program", was.AlsoTo, set.AlsoTo}} {
 		if o.was != o.is {

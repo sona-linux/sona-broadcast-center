@@ -128,6 +128,7 @@ NUMBERS = [     # the setting, its words, the highest value, the step
     ("fade", "Seconds a song takes to _fade out when it is stopped", 15, 0.5),
     ("under_voice", "How loud the music stays while you _talk, in percent", 100, 5),
     ("end_warning", "_Beep this many seconds before a song ends, 0 for never", 120, 5),
+    ("progress_seconds", "Seconds between the _progress beeps, 1 to 60", 60, 1),
     ("mic_reminder", "Remind me of an open _microphone after this many seconds, 0 for never", 3600, 30),
     ("keep_playlists", "_Days until a playlist made for an hour is deleted, 0 for never", 365, 1),
 ]
