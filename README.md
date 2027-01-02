@@ -38,6 +38,55 @@ The passwords are kept in a file that only you can read,
 `~/.config/sona-broadcast/station-password.json`. To see one, change the station
 and check "Show the password".
 
+## Recording
+
+Control+R records the show, and the same key ends the recording. The file has
+what listeners hear: the music, the jingles and your voice, never your screen
+reader or what you listen to ahead. You need not be on the air for it.
+
+Recordings go into the folder Sona Broadcasts in your music folder, named after
+the day and the time. The settings (Control+Comma) can choose another folder,
+MP3 or FLAC, and that every show is recorded by itself while you are on the air.
+A recording is never written over, and it can be played also when the computer
+lost its power in the middle.
+
+Each recording has a cue sheet beside it, a small file that ends in .cue. It says
+which song began when, and other players can read it too. Add a recording to the
+running order as you add a song: each title is said as its song begins, also
+while you listen ahead with Control+L, and Control+I says which one is playing.
+On the air, the station gets these titles too.
+
+A recording and its cue sheet find each other again when you move one of them or
+give it another name. They are looked for beside each other, where they were
+recorded, and in your whole music folder. You can also add the cue sheet itself.
+
+## The schedule
+
+Control+Shift+S opens the schedule: songs, folders and playlists that play by
+themselves, every day or on the days of the week you choose. Control+N adds an
+entry, Enter changes its time and everything else, Space switches it on or off,
+and Delete removes it.
+
+Each time, an entry can play:
+
+- everything in it;
+- one of its playlists, folders or songs, the next one each time;
+- some songs, as many as you say, going on where it stopped the last time.
+
+The songs can be mixed. With some songs each time, every song then comes once
+before any comes again. At most 500 songs come at one time; the rest follow the
+next time.
+
+An entry begins when the song that is playing ends, or at once, or at the end of
+the running order. Nobody is talked over: while your microphone is open, what
+waits for a song waits for you too, and Space starts it. The same is true when
+Automatic is off. "At once" always means at once. Control+Z takes out again what
+the schedule added. Talk breaks inside a playlist are left out.
+
+The schedule goes on when the window is closed. After the computer was
+restarted, open the program once. It plays the songs, and it does not go on air
+by itself.
+
 ## Songs from the file manager
 
 Select songs, folders or playlists in the file manager, press Control+C, go to

@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strconv"
+	"sync"
 	"sync/atomic"
 	"time"
 )
@@ -34,6 +35,7 @@ type Line struct {
 	State   string    `json:"state,omitempty"` // "", "air" or "played"
 	At      time.Time `json:"at,omitzero"`     // when it last went on the air
 	Missing bool      `json:"missing,omitempty"`
+	due     time.Time // when the schedule wanted it
 }
 
 // Playing is a line and the voice that plays it.
@@ -41,6 +43,7 @@ type Playing struct {
 	line  *Line
 	voice *Voice
 	out   float64 // where its sound ends, in seconds; 0 while that is not known
+	parts Parts
 }
 
 // Listening is what the person hears ahead of the show, alone.
@@ -49,6 +52,7 @@ type Listening struct {
 	Line  int64 `json:"line,omitempty"`
 	Key   int   `json:"key,omitempty"`
 	voice *Voice
+	parts Parts
 }
 
 // Jingle is what is on one of the jingle keys.
@@ -73,6 +77,10 @@ type Note struct {
 	Seconds float64   `json:"seconds,omitempty"`
 	Output  string    `json:"output,omitempty"`
 	Station string    `json:"station,omitempty"`
+	File    string    `json:"file,omitempty"`
+	Entry   string    `json:"entry,omitempty"` // the name of a line of the schedule
+	Count   int       `json:"count,omitempty"`
+	At      time.Time `json:"at,omitzero"`
 	Still   bool      `json:"still,omitempty"` // another station has the show
 	Why     string    `json:"why,omitempty"`
 }
@@ -87,7 +95,7 @@ type before struct {
 // Show owns everything about the show. All of it runs on one loop (Run), so
 // nothing here needs a lock.
 type Show struct {
-	settingsFile, keptFile, passwordFile string
+	settingsFile, keptFile, passwordFile, scheduleFile string
 
 	set   Settings
 	mix   *Mixer
@@ -127,6 +135,13 @@ type Show struct {
 	titles     atomic.Int64  // goes up with each title, so that an old one is given up
 	newStream  bool
 
+	recorder  *Recorder      // while a recording runs
+	finishing sync.WaitGroup // recordings whose end is being written
+
+	schedule     []*Entry  // by the time of the day
+	scheduleSeen time.Time // until when it was looked at
+	newSchedule  bool
+
 	notes                                []Note
 	windows                              map[*client]bool
 	aloneSince                           time.Time
@@ -141,6 +156,7 @@ func NewShow(mix *Mixer, settingsFile, keptFile string) *Show {
 	return &Show{
 		settingsFile: settingsFile, keptFile: keptFile,
 		passwordFile: filepath.Join(filepath.Dir(settingsFile), "station-password.json"),
+		scheduleFile: filepath.Join(filepath.Dir(settingsFile), "schedule.json"),
 		set:          defaults(), mix: mix, now: time.Now, automatic: true,
 		post: make(chan func(), 64), aside: func(work func()) { go work() },
 		jingles: map[int]*Jingle{}, ringing: map[int]*Voice{},
@@ -176,6 +192,7 @@ func (s *Show) Load() {
 		s.set = defaults()
 	}
 	s.takeOldStation(kept.Password)
+	s.loadSchedule()
 	s.set.tidy()
 	for _, l := range s.lines {
 		l.ID = s.newID()
@@ -224,6 +241,7 @@ func (s *Show) Run() {
 	}
 	last := slices.Collect(maps.Values(s.streams))
 	s.leaveAir()
+	s.recordStop()
 	enough := time.After(3 * time.Second)
 	for _, x := range last {
 		select {
@@ -231,6 +249,7 @@ func (s *Show) Run() {
 		case <-enough:
 		}
 	}
+	s.finishing.Wait() // ffmpeg gets recordEnding for it, and no more.
 	s.save()
 	s.mix.Shutdown()
 }
@@ -528,6 +547,7 @@ func (s *Show) onAir(p *Playing) {
 	s.ordered()
 	s.tell(Note{What: "started", Track: &p.line.Track, Next: s.nextTrack()})
 	s.titleNow()
+	s.findParts(p.line.Track, func(marks []Mark) { p.parts.marks = marks })
 	path, length := p.line.Path, p.line.Length
 	if length == 0 {
 		return
@@ -569,6 +589,7 @@ func (s *Show) talk() (talking bool, err error) {
 		return false, err // Then the music stays.
 	}
 	s.endSong()
+	s.mark(talkTitle, "", s.mix.Now())
 	return true, nil
 }
 
@@ -576,6 +597,7 @@ func (s *Show) talk() (talking bool, err error) {
 // until they want it.
 func (s *Show) takeBreak(l *Line) {
 	s.endSong()
+	s.mark(talkTitle, "", s.mix.Now())
 	l.State, l.At = "played", s.now()
 	s.pos = s.index(l) + 1
 	s.quietSince = time.Time{}
@@ -728,6 +750,12 @@ func (s *Show) heard() {
 }
 
 func (s *Show) started(v *Voice) {
+	defer func() {
+		if s.cur != nil && s.cur.voice == v {
+			t := &s.cur.line.Track
+			s.mark(t.Title, t.Artist, s.mix.StartOf(v))
+		}
+	}()
 	if s.armed != nil && s.armed.voice == v {
 		p := s.armed
 		s.armed = nil
@@ -842,6 +870,14 @@ func (s *Show) listen(what Listening, from float64) error {
 	s.listenStop()
 	what.voice = v
 	s.listening = &what
+	if what.parts.marks == nil {
+		now := s.listening
+		s.findParts(now.Track, func(marks []Mark) {
+			if s.listening != nil && s.listening.Path == now.Path {
+				s.listening.parts.marks = marks
+			}
+		})
+	}
 	s.mix.Dim(s.set.HearOn == s.set.ListenOn)
 	s.mix.Add(v)
 	s.newAir = true
@@ -976,6 +1012,9 @@ func (s *Show) tick() {
 	s.watchMic(now)
 	s.watchOutputs(now)
 	s.watchStream(now)
+	s.watchRecorder()
+	s.watchParts()
+	s.watchSchedule(now)
 	s.warn(now)
 	if l := s.upNext(); l != s.nextSeen {
 		s.nextSeen = l
@@ -992,7 +1031,7 @@ func (s *Show) tick() {
 	if s.keep && now.Sub(s.kept) > time.Second {
 		s.save()
 	}
-	idle := s.cur == nil && len(s.ringing) == 0 && !s.micOn && len(s.streams) == 0
+	idle := s.cur == nil && len(s.ringing) == 0 && !s.micOn && len(s.streams) == 0 && s.recorder == nil && !s.scheduled()
 	if len(s.windows) == 0 && idle && now.Sub(s.aloneSince) > aloneFor {
 		s.over = true
 	}

@@ -123,22 +123,25 @@ func streamReason(err error) string {
 
 const (
 	stationWait = 10 * time.Second // for an answer, and for the server to take sound
+	streamHolds = 10               // seconds of sound that wait for a slow network
 	retryFirst  = 2 * time.Second
 	retryMost   = time.Minute
 	steadyAfter = 10 * time.Second // a connection that held so long worked
 )
 
-// sink is a copy of the program for a stream. It holds ten seconds, for a
-// network that stalls. When it is full, sound is lost for the listeners, but
-// the show itself never waits.
+// sink is a copy of the program for a stream or a recording. It holds some
+// seconds, for a network or a disk that stalls. When it is full, sound is lost
+// there, but the show itself never waits.
 type sink struct {
 	blocks chan []byte
 	lost   atomic.Int64
+	from   int64 // the frame of the mixer that it begins with
 }
 
-func (m *Mixer) addSink() *sink {
-	k := &sink{blocks: make(chan []byte, 10*Rate/BlockFrames)}
+func (m *Mixer) addSink(secs int) *sink {
+	k := &sink{blocks: make(chan []byte, secs*Rate/BlockFrames)}
 	m.mu.Lock()
+	k.from = m.made
 	m.sinks = append(m.sinks, k)
 	m.mu.Unlock()
 	return k
@@ -305,7 +308,7 @@ func (s *Stream) once() (ran bool, err error) {
 	defer cmd.Wait()
 	defer cmd.Process.Kill()
 
-	k := s.mix.addSink()
+	k := s.mix.addSink(streamHolds)
 	defer s.mix.dropSink(k)
 	over := make(chan struct{})
 	defer close(over)
@@ -478,6 +481,11 @@ func (s *Show) goOnAir() error {
 			err = nil
 		}
 	}
+	if err == nil && s.set.RecordOnAir && s.recorder == nil {
+		if e := s.record(true); e != nil {
+			s.tell(Note{What: "record-failed", Why: reason(e), Urgent: true})
+		}
+	}
 	if err != nil && len(without) > 0 {
 		return errNoPassword
 	}
@@ -571,6 +579,9 @@ func (s *Show) titleNow() {
 		return
 	}
 	t := s.cur.line.Track
+	if m := s.cur.parts.mark(); m != nil {
+		t.Title, t.Artist = m.Title, m.Artist
+	}
 	for _, x := range s.streams {
 		if x.state == "on" && formats[x.station.Format].titles {
 			s.aside(func() { x.sendTitle(t, func() bool { return s.titles.Load() == n }) })

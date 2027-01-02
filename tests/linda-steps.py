@@ -6,6 +6,9 @@
 # "LINDA [step] keys -> words" for each step. A person or an AI helper reads
 # them: whether something is said well is not a thing to compare by machine.
 # Run it after every change of what is said, of a key or of a widget.
+# Songs are in share/radio-songs (four of 90 seconds, one of them "Amber Morning") and
+# share/short-songs (two of 14 seconds).
+# January 2, 2027: it found that a folder that is a link was taken for empty.
 # December 27, 2026: it found that letters alone never arrive while a list has
 # the keyboard (Linda goes to the line that begins with them), and that a name
 # given to a combo box hides its value.
@@ -90,6 +93,15 @@ def step(name, *keys, wait=2.5, pause=0.6):
 def shot(n):
     machine.screenshot(n)
 
+
+
+def add_folder(name):
+    """A folder in Music, with the keyboard alone. Small letters only."""
+    step("add a folder", "ctrl-shift-n", wait=3)
+    press(*("slash" if c == "/" else c for c in "/home/sona/adds/" + name), pause=0.25)
+    step("the folder is typed", "ret", wait=4)
+
+
 start_all()
 machine.wait_for_unit("multi-user.target")
 machine.wait_for_x()
@@ -106,6 +118,7 @@ time.sleep(3)
 background("linda --debug-logging")
 machine.wait_until_succeeds(f"grep -q 'Speaking \\[' {LOG}", timeout=secs(120))
 time.sleep(5)
+run("mkdir -p ~/adds/moved && ln -s ~/Music/Show ~/adds/show && ln -s ~/Music/Short ~/adds/short")
 run("mkdir -p ~/Music/Show && cp /run/current-system/sw/share/radio-songs/* ~/Music/Show/ && chmod -R u+w ~/Music/Show")
 start = size(LOG)
 background("sona-broadcast")
@@ -114,7 +127,7 @@ print("LINDA [opens] ->", spoken(start), flush=True)
 shot("open")
 step("paste with nothing", "ctrl-v")
 start = size(LOG)
-background("caja --browser ~/Music/Show")
+background("sona-files ~/Music/Show")
 time.sleep(7)
 print("LINDA [file manager] ->", spoken(start), flush=True)
 step("file manager select all", "ctrl-a")
@@ -122,6 +135,8 @@ step("file manager copy", "ctrl-c")
 step("alt tab", "alt-tab", wait=3)
 step("paste", "ctrl-v", wait=4)
 shot("pasted")
+if "Amber" not in spoken(0):        # the steps below need songs in any case
+    add_folder("show")
 step("down", "down")
 step("down", "down")
 step("up", "up")
@@ -176,4 +191,63 @@ step("end of show", "ctrl-e", wait=4)
 step("next song", "spc", wait=4)
 step("stop", "ctrl-backspace", wait=3)
 step("clear", "ctrl-delete", wait=3)
+
+
+def during(name, seconds):
+    """What is said by itself, with no key pressed."""
+    start = size(LOG)
+    time.sleep(seconds)
+    print(f"LINDA [{name}] (no key) -> {spoken(start) or 'NOTHING'}", flush=True)
+
+
+# Recording, and the titles when the recording plays.
+run("mkdir -p ~/Music/Short && cp /run/current-system/sw/share/short-songs/* ~/Music/Short/ && chmod -R u+w ~/Music/Short")
+add_folder("short")
+step("record", "ctrl-r", wait=3)
+step("starts", "home", "spc", wait=3)
+step("what is going on while it records", "ctrl-i", wait=5)
+during("the second song comes", 14)
+step("end of the recording", "ctrl-r", wait=5)
+step("stop", "ctrl-backspace", wait=3)
+step("empty", "ctrl-delete", wait=3)
+print(machine.execute("ls -l '/home/sona/Music/Sona Broadcasts'; cat /home/sona/Music/Sona*/*.cue")[1], flush=True)
+# The recording goes elsewhere, and its cue sheet stays where it was.
+run("mv ~/Music/Sona*/*.mp3 ~/adds/moved/")
+add_folder("moved")
+step("the recording plays", "home", "spc", wait=4)
+during("the second title of the recording", 14)
+step("what is going on in the recording", "ctrl-i", wait=5)
+step("stop", "ctrl-backspace", wait=3)
+
+# The schedule.
+step("the schedule, empty", "ctrl-shift-s", wait=3)
+shot("schedule-empty")
+step("a new entry", "ctrl-n", wait=3)
+type_words("morning")
+for n in range(14):
+    step(f"entry tab {n + 1}", "tab", wait=2)
+shot("entry")
+step("the time", "alt-t")
+step("the days", "alt-d")
+step("days down", "down")
+step("how much", "alt-e")
+step("how much down", "down")
+step("save with nothing in it", "alt-s", wait=3)
+step("that message closes", "ret")
+step("add a folder", "alt-f", wait=4)
+type_words("/home/sona")
+step("folder typed", "slash", "shift-m", "u", "s", "i", "c", "slash", "shift-s", "h", "o", "r", "t", "ret", wait=4, pause=0.3)
+step("save", "alt-s", wait=5)
+shot("schedule")
+step("switch it off", "spc")
+step("switch it on", "spc")
+step("up in the schedule", "up")
+step("change it", "ret", wait=3)
+step("do not change it", "esc", wait=3)
+step("remove it, asks", "delete", wait=3)
+step("keep it", "alt-k", wait=3)
+step("the schedule closes", "esc", wait=3)
+
+step("close, asks about the schedule", "ctrl-q", wait=4)
+step("its buttons", "tab")
 print(machine.execute("cat /home/sona/.local/state/sona-broadcast/engine.log; journalctl -b --no-pager | grep -iE 'sona-broadcast|Traceback' | tail -20")[1], flush=True)

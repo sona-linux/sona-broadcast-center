@@ -21,6 +21,8 @@ type Track struct {
 	Title  string  `json:"title"`
 	Artist string  `json:"artist,omitempty"`
 	Length float64 `json:"length,omitempty"` // seconds; 0 when it is not known
+
+	Recording string `json:"recording,omitempty"` // the number of a recording made here: see cue.go
 }
 
 func (t *Track) isBreak() bool { return t.Path == "" }
@@ -35,7 +37,7 @@ var soundFiles = map[string]bool{".mp3": true, ".mp2": true, ".flac": true, ".og
 
 func isPlaylist(path string) bool {
 	ext := strings.ToLower(filepath.Ext(path))
-	return ext == ".m3u" || ext == ".m3u8"
+	return ext == ".m3u" || ext == ".m3u8" || ext == ".cue"
 }
 
 func fileTitle(path string) string {
@@ -83,6 +85,8 @@ func Probe(path string) (*Track, error) {
 				t.Title = v
 			case "artist":
 				t.Artist = v
+			case strings.ToLower(tagNumber):
+				t.Recording = v
 			}
 		}
 	}
@@ -121,7 +125,8 @@ func expand(paths []string) []string {
 			continue
 		}
 		var inside []string
-		filepath.WalkDir(p, func(f string, e os.DirEntry, err error) error {
+		// With a slash, a folder that is a link to another one is looked into too.
+		filepath.WalkDir(p+string(filepath.Separator), func(f string, e os.DirEntry, err error) error {
 			if err == nil && !e.IsDir() && soundFiles[strings.ToLower(filepath.Ext(f))] {
 				inside = append(inside, f)
 			}
