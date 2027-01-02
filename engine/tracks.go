@@ -15,15 +15,21 @@ import (
 )
 
 // Track is a sound file and what it says about itself. One without a path is a
-// talk break: the show stops there, until the person starts the next song.
+// talk break: the show stops there, until the person starts the next song. One
+// with Record is a place where a recording starts: see place.go.
 type Track struct {
 	Path   string  `json:"path"`
 	Title  string  `json:"title"`
 	Artist string  `json:"artist,omitempty"`
 	Length float64 `json:"length,omitempty"` // seconds; 0 when it is not known
+
+	Recording string `json:"recording,omitempty"` // the number of a recording made here: see cue.go
+
+	Record *RecordHere `json:"record,omitempty"`
 }
 
 func (t *Track) isBreak() bool { return t.Path == "" }
+func (t *Track) isSong() bool  { return t.Path != "" && t.Record == nil }
 
 // breakMark stands for a talk break in a playlist. Other programs take it for a
 // remark.
@@ -35,7 +41,7 @@ var soundFiles = map[string]bool{".mp3": true, ".mp2": true, ".flac": true, ".og
 
 func isPlaylist(path string) bool {
 	ext := strings.ToLower(filepath.Ext(path))
-	return ext == ".m3u" || ext == ".m3u8"
+	return ext == ".m3u" || ext == ".m3u8" || ext == ".cue"
 }
 
 func fileTitle(path string) string {
@@ -48,6 +54,9 @@ var errNoSound = errors.New("there is no sound in it")
 func Probe(path string) (*Track, error) {
 	if path == "" {
 		return &Track{Title: "Talk break"}, nil
+	}
+	if t := readPlace(path); t != nil {
+		return t, nil
 	}
 	if _, err := os.Stat(path); err != nil {
 		return nil, err
@@ -83,6 +92,8 @@ func Probe(path string) (*Track, error) {
 				t.Title = v
 			case "artist":
 				t.Artist = v
+			case strings.ToLower(tagNumber):
+				t.Recording = v
 			}
 		}
 	}
@@ -121,7 +132,8 @@ func expand(paths []string) []string {
 			continue
 		}
 		var inside []string
-		filepath.WalkDir(p, func(f string, e os.DirEntry, err error) error {
+		// With a slash, a folder that is a link to another one is looked into too.
+		filepath.WalkDir(p+string(filepath.Separator), func(f string, e os.DirEntry, err error) error {
 			if err == nil && !e.IsDir() && soundFiles[strings.ToLower(filepath.Ext(f))] {
 				inside = append(inside, f)
 			}
@@ -185,6 +197,8 @@ func ReadPlaylist(path string) ([]*Track, error) {
 		}
 		if line == breakMark {
 			tracks = append(tracks, &Track{Title: "Talk break"})
+		} else if t := readPlace(line); t != nil {
+			tracks = append(tracks, t)
 		}
 		if line == "" || line[0] == '#' {
 			continue
@@ -214,11 +228,19 @@ func ReadPlaylist(path string) ([]*Track, error) {
 
 // WritePlaylist writes an M3U playlist that other programs can read too.
 func WritePlaylist(path string, tracks []*Track) error {
+	return writeWhole(path, playlistText(tracks), 0o644)
+}
+
+func playlistText(tracks []*Track) []byte {
 	var b strings.Builder
 	b.WriteString("#EXTM3U\n")
 	for _, t := range tracks {
 		if t.isBreak() {
 			b.WriteString(breakMark + "\n")
+			continue
+		}
+		if t.Record != nil {
+			b.WriteString(t.Path + "\n")
 			continue
 		}
 		name := t.Title
@@ -227,5 +249,5 @@ func WritePlaylist(path string, tracks []*Track) error {
 		}
 		fmt.Fprintf(&b, "#EXTINF:%d,%s\n%s\n", int(t.Length+0.5), strings.ReplaceAll(name, "\n", " "), t.Path)
 	}
-	return writeWhole(path, []byte(b.String()), 0o644)
+	return []byte(b.String())
 }
