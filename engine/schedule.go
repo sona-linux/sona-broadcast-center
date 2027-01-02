@@ -125,9 +125,14 @@ func (e *Entry) due(after, until time.Time) (at time.Time, is bool) {
 	return at, false
 }
 
-// inside gives what is in a path. Talk breaks are left out: nobody may be there
-// to end them.
+// inside gives the songs in a path.
 func (l Library) inside(path string) []string {
+	return slices.DeleteFunc(l.whole(path), isPlace)
+}
+
+// whole gives the songs in a path, and the places where a recording starts. Talk
+// breaks are left out: nobody may be there to end them.
+func (l Library) whole(path string) []string {
 	if !isPlaylist(path) {
 		return expand([]string{path})
 	}
@@ -161,11 +166,25 @@ func (e *Entry) choose(l Library) []*Line {
 	}
 	if take != takeSongs {
 		if len(songs) <= scheduleMost {
+			var all []string
+			for _, p := range paths {
+				all = append(all, l.whole(p)...)
+			}
 			if e.Mix {
-				rand.Shuffle(len(songs), func(i, j int) { songs[i], songs[j] = songs[j], songs[i] })
+				rand.Shuffle(len(all), func(i, j int) { all[i], all[j] = all[j], all[i] })
+				// Recordings start before everything.
+				slices.SortStableFunc(all, func(a, b string) int {
+					switch {
+					case isPlace(a) == isPlace(b):
+						return 0
+					case isPlace(a):
+						return -1
+					}
+					return 1
+				})
 			}
 			e.Played = nil
-			return found(songs)
+			return found(all)
 		}
 		count = scheduleMost
 	}
@@ -343,7 +362,7 @@ func (s *Show) watchSchedule(now time.Time) {
 // bring puts what an entry has chosen into the running order. b is the playlist
 // of a rotation.
 func (s *Show) bring(e *Entry, lines []*Line, due time.Time, b *block, bad failures) {
-	if len(lines) == 0 {
+	if songsIn(lines) == 0 {
 		s.tell(Note{What: "schedule-empty", Entry: e.Name, Urgent: true})
 		return
 	}
@@ -369,7 +388,7 @@ func (s *Show) bring(e *Entry, lines []*Line, due time.Time, b *block, bad failu
 	}
 	s.lines = slices.Insert(s.lines, at, lines...)
 	s.ordered()
-	n := Note{What: "scheduled", Entry: e.Name, Count: len(lines), Seconds: secs, Bad: len(bad.names), Names: bad.some()}
+	n := Note{What: "scheduled", Entry: e.Name, Count: songsIn(lines), Seconds: secs, Bad: len(bad.names), Names: bad.some()}
 	if b != nil {
 		n.File = hourName(b.at)
 	}

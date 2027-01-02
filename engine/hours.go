@@ -563,7 +563,7 @@ func (b block) load(l Library, overlap float64, far func(n, of int)) (lines []*L
 	}
 	if err != nil {
 		f.why = reason(err)
-	} else if len(paths) == 0 {
+	} else if !slices.ContainsFunc(paths, func(p string) bool { return !isPlace(p) }) {
 		f.why = "no-songs"
 	}
 	const part = 16
@@ -584,12 +584,21 @@ func (b block) load(l Library, overlap float64, far func(n, of int)) (lines []*L
 }
 
 // after leaves out the songs that would be over when so much time has gone.
+// A recording that would have started starts now.
 func after(lines []*Line, gone time.Duration) []*Line {
-	for over := gone.Seconds(); len(lines) > 1 && over >= lines[0].Length && lines[0].Length > 0; {
-		over -= lines[0].Length
+	var places []*Line
+	over := gone.Seconds()
+	for len(lines) > 1 {
+		if l := lines[0]; l.Record != nil {
+			places = append(places, l)
+		} else if over < l.Length || l.Length <= 0 {
+			break
+		} else {
+			over -= l.Length
+		}
 		lines = lines[1:]
 	}
-	return lines
+	return append(places, lines...)
 }
 
 // cleanUp deletes playlists that were made here, that nobody changed, and that
@@ -827,7 +836,7 @@ type trouble struct{ since, next time.Time }
 // late. Then the schedule is switched off, so that the person can look what is
 // wrong. What is in the running order plays on.
 func (s *Show) hourLoaded(b block, lines []*Line, bad failures, due time.Time) {
-	if len(lines) > 0 {
+	if songsIn(lines) > 0 {
 		s.trouble, s.hourOf = nil, b.e.ID
 		s.bring(b.e, lines, due, &b, bad)
 		return

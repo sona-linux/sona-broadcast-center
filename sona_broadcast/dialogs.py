@@ -138,6 +138,26 @@ RECORDINGS = [("mp3-128", "MP3, 128 kilobits, small"), ("mp3-192", "MP3, 192 kil
               ("mp3-320", "MP3, 320 kilobits, very good"), ("flac", "FLAC, loses nothing, large")]
 
 
+def record_here(window, now, usual):
+    """The name and the folder of a recording that starts in the running order.
+    now is what they are, or None for a new one. Gives back both, or None."""
+    box, grid = _form(window, "Start recording here", "_Save" if now else "_Add")
+    now = now or {"name": "", "folder": ""}
+    name = Gtk.Entry(text=now["name"], activates_default=True)
+    hint = "Without a name it is called after the day and the time. The cue sheet gets the same name, in the same folder."
+    name.get_accessible().set_description(hint)
+    _row(grid, 0, "_Name of the recording", name)
+    folder = _folder_button(window, now["folder"], usual)
+    _row(grid, 1, "_Folder", folder)
+    text = Gtk.Label(label=hint, wrap=True, max_width_chars=50, xalign=0)
+    text.get_accessible().set_role(Atk.Role.REDUNDANT_OBJECT)     # It is read with the name.
+    grid.attach(text, 0, 2, 2, 1)
+    box.show_all()
+    got = {"name": name.get_text().strip(), "folder": folder.folder} if box.run() == Gtk.ResponseType.OK else None
+    box.destroy()
+    return got
+
+
 def _folder_button(window, folder, usual):
     """A button that says the folder for recordings, and lets the person choose
     another one. Its folder is in .folder; "" is the usual one."""

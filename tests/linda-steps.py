@@ -200,8 +200,27 @@ def during(name, seconds):
     print(f"LINDA [{name}] (no key) -> {spoken(start) or 'NOTHING'}", flush=True)
 
 
-# Recording, and the titles when the recording plays.
+# A playlist that starts its own recording.
 run("mkdir -p ~/Music/Short && cp /run/current-system/sw/share/short-songs/* ~/Music/Short/ && chmod -R u+w ~/Music/Short")
+add_folder("short")
+step("record before the first song", "home", "ctrl-shift-r", wait=5)
+shot("record-here")
+step("the folder of the recording", "tab", wait=3)
+step("back to the name", "shift-tab", wait=3)
+step("the name, and add", "f", "r", "i", "d", "a", "y", "ret", wait=5)
+step("down from the place", "down")
+step("up to the place", "up")
+step("enter changes it", "ret", wait=4)
+step("it stays as it was", "esc", wait=3)
+step("a talk break after it", "ctrl-k", wait=4)
+step("the break is taken back", "ctrl-z", wait=4)
+step("the playlist starts", "home", "spc", wait=6)
+step("end of the named recording", "ctrl-r", wait=6)
+step("stop", "ctrl-backspace", wait=3)
+step("empty", "ctrl-delete", wait=3)
+print(machine.execute("ls -l '/home/sona/Music/Sona Broadcasts'; cat /home/sona/Music/Sona*/*.cue")[1], flush=True)
+run("rm ~/Music/Sona*/friday.*")
+# Recording, and the titles when the recording plays.
 add_folder("short")
 step("record", "ctrl-r", wait=3)
 step("starts", "home", "spc", wait=3)

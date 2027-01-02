@@ -277,7 +277,7 @@ class Window(Gtk.ApplicationWindow):
             self.say("The running order is empty. Control+N adds songs, and Control+V pastes them from the file "
                      "manager. Control+H is the help." + self.muted())
         else:
-            self.say(f"{words.count(sum(1 for e in self.order[self.position:] if e['path']), 'song')} to come. Nothing is playing." + self.muted())
+            self.say(f"{words.count(sum(1 for e in self.order[self.position:] if words.is_song(e)), 'song')} to come. Nothing is playing." + self.muted())
         if self.with_computer:
             self.with_computer = False
             self.engine.ask("schedule-start", self.answered(lambda a: self.both(
@@ -320,7 +320,8 @@ class Window(Gtk.ApplicationWindow):
     def reads(self, track):
         """Whether the keyboard is on the line that has just started."""
         e = self.line(self.order_list.current())
-        return bool(e) and e is self.next_line() and e["path"] == track["path"]
+        following = next((x for x in self.order[self.position:] if not x.get("record")), None)
+        return bool(e) and e is following and e["path"] == track["path"]
 
     def lost(self, why):
         self.ready = False
@@ -624,8 +625,8 @@ class Window(Gtk.ApplicationWindow):
         self.say(self.what_is_going_on())
 
     def act_show_end(self):
-        coming = [e for e in self.order[self.position:] if e["path"]]
-        breaks = len(self.order) - self.position - len(coming)
+        coming = [e for e in self.order[self.position:] if words.is_song(e)]
+        breaks = sum(1 for e in self.order[self.position:] if not e["path"])
         if not coming and not self.air.get("line"):
             self.say("Nothing is playing, and nothing follows.")
             return
@@ -644,7 +645,9 @@ class Window(Gtk.ApplicationWindow):
         e = self.one()
         if e is None:
             return
-        if not self.air.get("line"):
+        if e.get("record"):
+            self.record_here(e)
+        elif not self.air.get("line"):
             self.engine.ask("play", self.answered(), line=e["id"])
         elif e["id"] == self.air["line"]:
             self.say("It is playing.")
@@ -759,6 +762,7 @@ class Window(Gtk.ApplicationWindow):
     def act_paste(self):
         ours, paths = self.board.take()
         if self.part() == "jingles":
+            paths = [p for p in paths if os.path.isabs(p)]      # no talk breaks and the like
             if not paths:
                 self.say("There is no sound to paste.")
             elif len(paths) > 1:
@@ -832,6 +836,29 @@ class Window(Gtk.ApplicationWindow):
         # A line without a file: that is a talk break.
         self.engine.ask("add", self.answered(lambda a: self.after_order(lambda: done(a))), paths=[""],
                         after=here["id"] if here else 0)
+
+    def act_record_here(self):
+        here = self.line(self.order_list.current())
+        self.record_here(here if here and here.get("record") else None, here)
+
+    def record_here(self, place, here=None):
+        """A place where a recording starts: another name for one, or a new one
+        before a line."""
+        got = dialogs.record_here(self, place and place["record"], self.settings["record_folder"] or self.record_folder)
+        if got is None:
+            return
+
+        def done(a):
+            at = next((i for i, e in enumerate(self.order) if e["id"] == a["first"]), None)
+            if at is None:
+                return
+            self.order_list.go(a["first"])
+            following = next((e for e in self.order[at + 1:] if not e.get("record")), None)
+            what = self.order[at]["record"]["name"] or "A recording"
+            where = f"before {following['title']}" if following else "before what you add after it"
+            self.both(f"{'Saved' if place else 'Added'}. {what} starts {where}.")
+        self.engine.ask("record-here", self.answered(lambda a: self.after_order(lambda: done(a))), settings=got,
+                        line=place["id"] if place else 0, before=here["id"] if here else 0)
 
     def act_add_folder(self):
         here = self.line(self.order_list.current())
@@ -937,8 +964,8 @@ class Window(Gtk.ApplicationWindow):
         e = self.one()
         if e is None:
             return
-        if not e["path"]:
-            self.say(words.why("talk-break"))
+        if not words.is_song(e):
+            self.say(words.why("record-here" if e.get("record") else "talk-break"))
             return
         number = dialogs.key(self, e["title"], dialogs.jingle_lines(self.jingles, ()))
         if number:

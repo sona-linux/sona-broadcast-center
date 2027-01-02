@@ -213,7 +213,7 @@ def facts(track):
 def line(entry, following):
     """A line of the running order. What has to be known first comes first."""
     words = facts(entry)
-    if not entry["path"]:
+    if not is_song(entry):
         return "Next: " + words if following else words + ", done" if entry.get("state") == "played" else words
     if entry.get("state") == "air":
         return "Playing: " + words
@@ -224,6 +224,11 @@ def line(entry, following):
     if entry.get("state") == "played":
         return "Played: " + words + (f", at {time_of_day(when(entry['at']))}" if entry.get("at") else "")
     return words
+
+
+def is_song(entry):
+    """Not so are a talk break, and a place where a recording starts."""
+    return bool(entry["path"]) and not entry.get("record")
 
 
 def songs(tracks):
@@ -293,6 +298,7 @@ WHY = {
     "closed": "The connection was cut.",
     "encoder": "The sound could not be made ready for the station.",
     "talk-break": "That is a talk break. There is nothing to hear in it.",
+    "record-here": "A recording starts there. Enter changes its name and its folder.",
     "recording": "It is being recorded already.",
     "not-recording": "Nothing is being recorded.",
     "record-folder": "Nothing can be written in the folder for recordings. Control+Comma, the settings, can choose "
@@ -346,7 +352,12 @@ def recorded(n):
     what = n["what"]
     name = os.path.splitext(os.path.basename(n.get("file", "")))[0]
     if what == "recording":
-        return "Recording."
+        return f"Recording {name}." if n.get("why") == "place" else "Recording."
+    if what == "record-not-begun":
+        return (f"The recording {n.get('file', '')}".rstrip() + f" did NOT start. " +
+                ("Nothing can be written in its folder. Enter on its place in the running order chooses another one."
+                 if n.get("why") == "record-folder" else why(n.get("why"))) +
+                (" The recording from before goes on." if n.get("still") else ""))
     if what == "recorded":
         return (f"Recorded {length(n.get('seconds', 0))}. It is called {name}, in the folder "
                 f"{os.path.basename(os.path.dirname(n['file']))}." + (

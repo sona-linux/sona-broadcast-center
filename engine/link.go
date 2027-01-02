@@ -16,7 +16,7 @@ import (
 
 // Protocol goes up by one when the window and the engine would no longer
 // understand each other.
-const Protocol = 10
+const Protocol = 11
 
 // The window talks to the engine over a socket, one line of JSON for each
 // thing. It asks {"id": 1, "do": "next"} and is answered {"id": 1, "ok": true}
@@ -28,6 +28,7 @@ type request struct {
 	Line     int64           `json:"line"`
 	Lines    []int64         `json:"lines"`
 	After    int64           `json:"after"`
+	Before   int64           `json:"before"`
 	Paths    []string        `json:"paths"`
 	Path     string          `json:"path"`
 	Key      int             `json:"key"`
@@ -217,8 +218,7 @@ func init() {
 
 		// the show
 		"next": simple(func(s *Show, _ *request) reply {
-			song := func(l *Line) bool { return !l.isBreak() }
-			if s.upNext() == nil || s.cur == nil && !slices.ContainsFunc(s.lines[s.pos:], song) {
+			if s.following() == nil || s.cur == nil && !s.goesOn() {
 				return refused("end")
 			}
 			if !s.next(true) {
@@ -296,6 +296,8 @@ func init() {
 			s.open(r.Path, r.After, r.Replace, answer)
 			return nil
 		},
+		// a place where a recording starts: a new one, or other values for one
+		"record-here": simple((*Show).recordHere),
 		"save": simple(func(s *Show, r *request) reply {
 			tracks := make([]*Track, len(s.lines))
 			for i, l := range s.lines {

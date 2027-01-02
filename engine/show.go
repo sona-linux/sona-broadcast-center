@@ -329,8 +329,19 @@ func (s *Show) upNext() *Line {
 }
 
 func (s *Show) nextTrack() *Track {
-	if l := s.upNext(); l != nil {
+	if l := s.following(); l != nil {
 		return &l.Track
+	}
+	return nil
+}
+
+// following is the song or the talk break that comes next. Places where a
+// recording starts are passed on the way to it.
+func (s *Show) following() *Line {
+	for _, l := range s.lines[s.pos:] {
+		if l.Record == nil {
+			return l
+		}
 	}
 	return nil
 }
@@ -507,8 +518,8 @@ func (s *Show) lookAgain() {
 	s.later(func() func() {
 		var changed []found
 		for i, l := range lines {
-			if paths[i] == "" {
-				continue // A talk break.
+			if paths[i] == "" || isPlace(paths[i]) {
+				continue // No song.
 			}
 			_, err := os.Stat(paths[i])
 			if err != nil && !was[i] {
@@ -548,7 +559,9 @@ func (s *Show) play(l *Line) error {
 	if s.cur != nil {
 		s.mix.Fade(s.cur.voice, s.set.Fade)
 		s.cur.line.State = "played"
+		s.cur = nil
 	}
+	s.recordPassed(l)
 	s.mix.Add(v)
 	s.onAir(&Playing{line: l, voice: v})
 	return nil
@@ -557,6 +570,8 @@ func (s *Show) play(l *Line) error {
 func openTrack(t *Track, from float64, bus Bus) (*Voice, error) {
 	if t.isBreak() {
 		return nil, errBreak
+	} else if t.Record != nil {
+		return nil, errPlace
 	}
 	if st, err := os.Stat(t.Path); err != nil {
 		return nil, err
@@ -588,7 +603,10 @@ func (s *Show) onAir(p *Playing) {
 	})
 }
 
-var errBreak = errors.New("talk-break") // there is nothing to hear in it
+var (
+	errBreak = errors.New("talk-break")  // there is nothing to hear in it
+	errPlace = errors.New("record-here") // nor in this
+)
 
 // talkFor is how long a talk break may be silent, with the microphone closed,
 // before it is said.
@@ -627,6 +645,7 @@ func (s *Show) talk() (talking bool, err error) {
 // until they want it.
 func (s *Show) takeBreak(l *Line) {
 	s.endSong()
+	s.recordPassed(l)
 	s.mark(talkTitle, "", s.mix.Now())
 	l.State, l.At = "played", s.now()
 	s.pos = s.index(l) + 1
@@ -640,10 +659,14 @@ func (s *Show) takeBreak(l *Line) {
 
 // next puts the next line on the air. Those that can't be played are left out,
 // and that is said. When nothing plays and the person asks for the next one,
-// they are done talking: talk breaks are passed over then.
+// they are done talking: talk breaks are passed over then. Not one behind a
+// place where a recording starts: what they say there belongs into it.
 func (s *Show) next(byHand bool) bool {
 	passing := byHand && s.cur == nil
-	for l := s.upNext(); l != nil; l = s.upNext() {
+	for l := s.following(); l != nil; l = s.following() {
+		if l != s.upNext() {
+			passing = false
+		}
 		if l.isBreak() && passing {
 			l.State, l.At = "played", s.now()
 			s.pos++
@@ -654,7 +677,21 @@ func (s *Show) next(byHand bool) bool {
 		if err == nil {
 			return true
 		}
+		s.recordPassed(l)
 		s.leaveOut(l, err)
+	}
+	return false
+}
+
+// goesOn is whether anything is left when the person is done talking: a song, or
+// a talk break that is to be recorded.
+func (s *Show) goesOn() bool {
+	place := false
+	for _, l := range s.lines[s.pos:] {
+		if l.isSong() || place && l.isBreak() {
+			return true
+		}
+		place = place || l.Record != nil
 	}
 	return false
 }
@@ -727,8 +764,8 @@ func (s *Show) arm() {
 	if s.automatic && s.cur != nil && (left-s.set.Overlap <= armAhead || !known) {
 		want = s.upNext()
 	}
-	if want != nil && want.isBreak() {
-		want = nil // This song ends, and then the person talks.
+	if want != nil && !want.isSong() {
+		want = nil // This song ends. Then the person talks, or a recording starts.
 	}
 	if s.armed != nil && s.armed.line != want {
 		s.disarm()
@@ -817,7 +854,7 @@ func (s *Show) ended(v *Voice) {
 	if v.played.Load() == 0 {
 		s.leaveOut(l, errNoSound)
 	}
-	if following := s.upNext(); following != nil && (s.automatic || following.isBreak()) && s.next(false) {
+	if following := s.following(); following != nil && (s.automatic || following.isBreak()) && s.next(false) {
 		return
 	}
 	s.quietSince = s.now()
@@ -1047,9 +1084,9 @@ func (s *Show) tick() {
 	s.watchSchedule(now)
 	s.warn(now)
 	s.beepProgress(now)
-	if l := s.upNext(); l != s.nextSeen {
+	if l := s.following(); l != s.nextSeen {
 		s.nextSeen = l
-		if l != nil && !l.isBreak() && s.cur != nil {
+		if l != nil && l.isSong() && s.cur != nil {
 			if _, err := os.Stat(l.Path); err != nil {
 				l.Missing, s.newOrder = true, true
 				s.tell(Note{What: "next-missing", Track: &l.Track, Urgent: true})
@@ -1108,7 +1145,7 @@ const endBeep = 1000
 func (s *Show) warn(now time.Time) {
 	if s.cur != nil && s.set.EndWarning > 0 && s.endTold != s.cur.voice {
 		left, known := s.left()
-		byHand := !s.automatic || s.micOn || s.upNext() == nil || s.upNext().isBreak()
+		byHand := !s.automatic || s.micOn || s.following() == nil || s.following().isBreak()
 		if known && left <= s.set.EndWarning && s.cur.line.Length > s.set.EndWarning+10 {
 			s.endTold = s.cur.voice
 			// Every song beeps; words only where the person has to do something.

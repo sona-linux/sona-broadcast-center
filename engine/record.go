@@ -114,9 +114,9 @@ func newFile(dir, name, ending string) (string, error) {
 	}
 }
 
-func startRecorder(mix *Mixer, dir, kind string, now time.Time) (*Recorder, error) {
+func startRecorder(mix *Mixer, dir, name, kind string, now time.Time) (*Recorder, error) {
 	as := recordings[kind]
-	path, err := newFile(dir, now.Format("Show 2006-01-02 15-04"), as.ending)
+	path, err := newFile(dir, name, as.ending)
 	if errors.Is(err, syscall.ENOSPC) {
 		return nil, errFull
 	} else if err != nil {
@@ -210,11 +210,7 @@ func (s *Show) record(byAir bool) error {
 	if s.recorder != nil {
 		return errRecording
 	}
-	dir := s.set.RecordFolder
-	if dir == "" {
-		dir = usualRecordFolder()
-	}
-	r, err := startRecorder(s.mix, dir, s.set.RecordAs, s.now())
+	r, err := s.newRecorder("", "")
 	if err != nil {
 		return err
 	}
@@ -223,6 +219,22 @@ func (s *Show) record(byAir bool) error {
 	s.tell(Note{What: "recording", File: r.path})
 	s.beginCue(r)
 	return nil
+}
+
+// newRecorder writes into a folder, under a name. Each can be "": then it is the
+// folder of the settings, and the day and the time.
+func (s *Show) newRecorder(dir, name string) (*Recorder, error) {
+	if dir == "" {
+		dir = s.set.RecordFolder
+	}
+	if dir == "" {
+		dir = usualRecordFolder()
+	}
+	now := s.now()
+	if name == "" {
+		name = now.Format("Show 2006-01-02 15-04")
+	}
+	return startRecorder(s.mix, dir, name, s.set.RecordAs, now)
 }
 
 // recordStop ends the recording. That it is whole is said when it is.

@@ -64,6 +64,27 @@ MP3 or FLAC, and that every show is recorded by itself while you are on the air.
 A recording is never written over, and it can be played also when the computer
 lost its power in the middle.
 
+### A playlist that starts its own recording
+
+Go to the song that the recording should start before, mostly the first one, and
+press Control+Shift+R, or the button Start recording here. Type a name for the
+recording and choose its folder. Then "Start recording" stands in the running
+order, and you go on adding songs and talk breaks as usual. Enter on that place
+changes the name and the folder, and Delete takes it out. It is saved with the
+playlist, and it works in the playlists of the schedule too.
+
+When the show gets there, the song before it plays to its end, the recording
+starts, and then the next song. It also starts when you begin with a song
+further down. The cue sheet has the same name and is in the same folder. Without
+a name, the recording is called after the day and the time. When there is one
+with that name already, the new one gets a number, such as "Friday show (2)".
+
+A recording that runs already ends at that place, and the new one goes on
+without a gap. Control+R ends the recording. It does not end by itself when the
+playlist is over.
+
+### Cue sheets
+
 Each recording has a cue sheet beside it, a small file that ends in .cue. It says
 which song began when, and other players can read it too. Add a recording to the
 running order as you add a song: each title is said as its song begins, also

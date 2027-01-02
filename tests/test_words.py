@@ -70,6 +70,9 @@ class Words(unittest.TestCase):
         talk = {"path": "", "title": "Talk break"}
         self.assertEqual(words.line(talk, True), "Next: Talk break")
         self.assertEqual(words.line(dict(talk, state="played"), False), "Talk break, done")
+        place = {"path": "#X", "title": "Start recording: Friday", "record": {"name": "Friday", "folder": ""}}
+        self.assertEqual(words.line(place, True), "Next: Start recording: Friday")
+        self.assertEqual(words.line(dict(place, state="played", at="2026-12-26T20:05:09Z"), False), "Start recording: Friday, done")
         self.assertEqual(words.line(SONG, True), "Next: One, A, 1:01")
         self.assertEqual(words.line(dict(SONG, missing=True), False), "Missing: One, A, 1:01")
 
@@ -112,6 +115,11 @@ class Recording(unittest.TestCase):
         for what in ("no-cue", "cue-failed"):
             self.assertIn("cue sheet", words.note({"what": what, "track": SONG, "file": "/a/b.mp3"})[1])
         self.assertEqual(words.note({"what": "recording", "file": "/a/b.mp3"})[1], "Recording.")
+        self.assertEqual(words.note({"what": "recording", "file": "/a/b.mp3", "why": "place"})[1], "Recording b.")
+        n = {"what": "record-not-begun", "file": "Vol. 2", "why": "disk-full"}
+        self.assertEqual(words.note(n)[1], "The recording Vol. 2 did NOT start. The disk is full.")
+        self.assertIn("in its folder", words.note({"what": "record-not-begun", "why": "record-folder"})[1])
+        self.assertTrue(words.note(dict(n, still=True))[1].endswith("The recording from before goes on."))
         self.assertIn("missing", words.note({"what": "record-gaps", "file": "/a/b.mp3"})[1])
 
 

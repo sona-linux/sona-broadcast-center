@@ -15,7 +15,8 @@ import (
 )
 
 // Track is a sound file and what it says about itself. One without a path is a
-// talk break: the show stops there, until the person starts the next song.
+// talk break: the show stops there, until the person starts the next song. One
+// with Record is a place where a recording starts: see place.go.
 type Track struct {
 	Path   string  `json:"path"`
 	Title  string  `json:"title"`
@@ -23,9 +24,12 @@ type Track struct {
 	Length float64 `json:"length,omitempty"` // seconds; 0 when it is not known
 
 	Recording string `json:"recording,omitempty"` // the number of a recording made here: see cue.go
+
+	Record *RecordHere `json:"record,omitempty"`
 }
 
 func (t *Track) isBreak() bool { return t.Path == "" }
+func (t *Track) isSong() bool  { return t.Path != "" && t.Record == nil }
 
 // breakMark stands for a talk break in a playlist. Other programs take it for a
 // remark.
@@ -50,6 +54,9 @@ var errNoSound = errors.New("there is no sound in it")
 func Probe(path string) (*Track, error) {
 	if path == "" {
 		return &Track{Title: "Talk break"}, nil
+	}
+	if t := readPlace(path); t != nil {
+		return t, nil
 	}
 	if _, err := os.Stat(path); err != nil {
 		return nil, err
@@ -190,6 +197,8 @@ func ReadPlaylist(path string) ([]*Track, error) {
 		}
 		if line == breakMark {
 			tracks = append(tracks, &Track{Title: "Talk break"})
+		} else if t := readPlace(line); t != nil {
+			tracks = append(tracks, t)
 		}
 		if line == "" || line[0] == '#' {
 			continue
@@ -228,6 +237,10 @@ func playlistText(tracks []*Track) []byte {
 	for _, t := range tracks {
 		if t.isBreak() {
 			b.WriteString(breakMark + "\n")
+			continue
+		}
+		if t.Record != nil {
+			b.WriteString(t.Path + "\n")
 			continue
 		}
 		name := t.Title

@@ -511,6 +511,68 @@ def record(program):
     check(len(os.listdir("/tmp/home/Music/Elsewhere")) == 2, "and is in the folder that was chosen")
 
 
+def place(program):
+    """A playlist that starts its own recording, with the keyboard only."""
+    _s, d, _p, e = begin(program)
+    d.hears("The running order is empty")
+    e.ask("add", paths=[song(f"{n}.flac", 400, 6, title=n) for n in ("one", "two")])
+    order(e, "one two", "two songs are there")
+    os.makedirs("/tmp/home/Music/My shows")
+    d.key("Home", "ctrl+shift+r", wait=0.8)
+    check(d.windows("Start recording here"), "Control+Shift+R asks for the name and the folder")
+    d.type("Friday show")
+    d.key("alt+f", wait=1.2)
+    check(d.windows("The folder for recordings"), "and the folder can be chosen")
+    d.type("/tmp/home/Music/My shows")
+    d.key("Return", wait=1)
+    d.key("alt+a")
+    d.hears("Added. Friday show starts before one.")
+    order(e, "Start recording: Friday show one two", "the place is before the first song")
+    # Enter on it changes it.
+    d.key("Return", wait=0.8)
+    check(d.windows("Start recording here"), "Enter on the place opens it again")
+    d.type("Saturday show")
+    d.key("Return")
+    d.hears("Saved. Saturday show starts before one.")
+    here = e.ask("hello")["order"]["lines"][0]["record"]
+    check(here == {"name": "Saturday show", "folder": "/tmp/home/Music/My shows"}, "the folder stayed", here)
+    d.key("Return", wait=0.8)
+    d.key("Escape", wait=0.5)
+    # Then songs and talk breaks as usual.
+    d.key("ctrl+k")
+    d.hears("Talk break added after Start recording: Saturday show.")
+    d.key("ctrl+z")
+    order(e, "Start recording: Saturday show one two", "the break is taken back")
+    d.key("Home", "ctrl+l")
+    d.hears("A recording starts there.")
+    d.key("ctrl+c")
+    d.hears("Copied: Start recording: Saturday show.")
+    d.key("End", "ctrl+v")
+    order(e, "Start recording: Saturday show one two Start recording: Saturday show", "the place can be copied")
+    d.key("ctrl+z")
+    # Saved and opened again.
+    e.ask("save", path="/tmp/home/Music/list.m3u8")
+    d.key("ctrl+Delete")
+    d.hears("Emptied.")
+    e.ask("open", path="/tmp/home/Music/list.m3u8", after=0)
+    order(e, "Start recording: Saturday show one two", "the playlist brings it back")
+    d.key("ctrl+e")
+    d.hears("2 songs to come")
+    d.key("space")
+    d.hears("Recording Saturday show.")
+    d.hears("one, 0:06")
+    d.hears("two, 0:06", 10)
+    d.key("ctrl+r")
+    d.hears("It is called Saturday show, in the folder My shows. Its cue sheet has 2 titles.")
+    made = sorted(os.listdir("/tmp/home/Music/My shows"))
+    check(made == ["Saturday show.cue", "Saturday show.mp3"], "the recording and its cue sheet have the name", made)
+    # A folder where nothing can be written: the show goes on.
+    e.ask("record-here", settings={"name": "Bad", "folder": "/tmp/one.flac"}, before=0)
+    e.ask("add", paths=["/tmp/one.flac"], after=e.ask("hello")["order"]["lines"][-1]["id"])
+    d.hears("The recording Bad did NOT start. Nothing can be written in its folder.", 12)
+    d.hears("one, 0:06")
+
+
 def schedule(program):
     """An entry made and changed with the keyboard, which then plays by itself
     with no window."""
@@ -806,5 +868,5 @@ def engine_pid():
 if __name__ == "__main__":
     proved_private()
     {"show": show, "paste": paste, "jingles": jingles, "crash": crash, "station": station, "breaks": breaks,
-     "record": record, "schedule": schedule, "rotation": rotation, "folders": folders, "mute": mute, "computer": computer}[sys.argv[2]](os.path.realpath(sys.argv[1]))
+     "record": record, "place": place, "schedule": schedule, "rotation": rotation, "folders": folders, "mute": mute, "computer": computer}[sys.argv[2]](os.path.realpath(sys.argv[1]))
     end()
