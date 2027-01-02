@@ -115,6 +115,7 @@ def busy(program):
     e.ask("add", paths=[song("one.flac", ONE, 40)])
     e.ask("next")
     e.wait(1)
+    began = air.now()       # The program may need a moment to start; that is no gap.
     load = [start(sys.executable, "-c", "while True: pass") for _ in range(6)]
     e.wait(1)
     pressed = []
@@ -130,7 +131,7 @@ def busy(program):
     late = [round(a - t, 2) for (a, _b), t in zip(h.when(JINGLE), pressed)]
     check(len(late) == 8 and max(late) < 0.2, "jingles are still heard at once", late)
     for tape in (air, speakers):
-        gaps = tape.heard().quiet(0.5, end - 0.3, 0.03)
+        gaps = tape.heard().quiet(began, end - 0.3, 0.03)
         check(not gaps, f"there is no gap ({tape.name})", gaps)
 
 
