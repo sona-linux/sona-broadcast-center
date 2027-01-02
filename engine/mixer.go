@@ -50,12 +50,14 @@ type Mixer struct {
 	news   chan struct{} // there are events, or something to tell
 	tell   []string      // names of outputs that failed or came back
 	mic    *micInput
-	sinks  []*sink // copies of the program, for the station
+	sinks  []*sink // copies of the program, for the stations and a recording
 
 	Monitor, Cue, Program *output
 
 	micGain, micTarget float32
 	airGain, dimGain   float32
+	muted              bool // the person does not hear the show; everyone else does
+	muteGain           float32
 	under              float32 // how loud the music stays under the voice
 	hearMic            bool
 	dim                bool // the person listens ahead on the same output
@@ -63,6 +65,7 @@ type Mixer struct {
 
 	air, cue, tmp, monitor, program []float32
 	queue                           []slot
+	made                            int64 // frames, since the beginning
 
 	// patient makes the mixer wait for a file that is read too slowly, where
 	// it would play on without it. For tests, which mix faster than it plays.
@@ -83,7 +86,7 @@ func NewMixer() *Mixer {
 	return &Mixer{
 		news:    make(chan struct{}, 1),
 		Monitor: newOutput("monitor"), Cue: newOutput("cue"), Program: newOutput("program"),
-		airGain: 1, dimGain: 1, under: 0.25,
+		airGain: 1, dimGain: 1, muteGain: 1, under: 0.25,
 		air: block(), cue: block(), tmp: block(), monitor: block(), program: block(),
 		openMic: openMic,
 		stop:    make(chan struct{}), stopped: make(chan struct{}),
@@ -158,7 +161,7 @@ func (m *Mixer) render() {
 	for i := 0; i < len(m.queue); i++ {
 		v, from := m.queue[i].v, m.queue[i].from
 		if !v.started {
-			v.started = true
+			v.started, v.startedAt = true, m.made+int64(from)
 			m.emit(EvStarted, v)
 		}
 		n, done := v.pull(m.tmp[:BlockSamples-from*Channels], m.patient)
@@ -218,12 +221,15 @@ func (m *Mixer) render() {
 			m.mic.dry += BlockTime
 		}
 	}
-	airTarget, dimTarget := float32(1), float32(1)
+	airTarget, dimTarget, muteTarget := float32(1), float32(1), float32(1)
 	if m.micTarget > 0 {
 		airTarget = m.under
 	}
 	if m.dim {
 		dimTarget = 0.3
+	}
+	if m.muted {
+		muteTarget = 0
 	}
 	const step = 1.0 / (0.15 * Rate) // the whole way in 0.15 seconds
 	for i := 0; i < BlockSamples; i += Channels {
@@ -237,9 +243,10 @@ func (m *Mixer) render() {
 		if !m.hearMic {
 			ml, mr = 0, 0
 		}
-		m.monitor[i], m.monitor[i+1] = softClip((l+ml)*m.dimGain), softClip((r+mr)*m.dimGain)
+		m.monitor[i], m.monitor[i+1] = softClip((l+ml)*m.dimGain)*m.muteGain, softClip((r+mr)*m.dimGain)*m.muteGain
 		m.airGain = approach(m.airGain, airTarget, step)
 		m.dimGain = approach(m.dimGain, dimTarget, step)
+		m.muteGain = approach(m.muteGain, muteTarget, step)
 		m.micGain = approach(m.micGain, m.micTarget, step)
 	}
 	for i := range m.cue {
@@ -255,6 +262,7 @@ func (m *Mixer) render() {
 			}
 		}
 	}
+	m.made += BlockFrames
 	if m.mic != nil && m.micGain == 0 && m.micTarget == 0 {
 		m.mic.Close()
 		m.mic = nil
@@ -352,6 +360,19 @@ func (m *Mixer) Disarm(cur, next *Voice) bool {
 	return true
 }
 
+// Now is the frame that is made next, and StartOf the one a voice began with.
+func (m *Mixer) Now() int64 {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.made
+}
+
+func (m *Mixer) StartOf(v *Voice) int64 {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return v.startedAt
+}
+
 // Fade takes a voice out within some seconds.
 func (m *Mixer) Fade(v *Voice, secs float64) {
 	m.mu.Lock()
@@ -425,6 +446,14 @@ func (m *Mixer) MicState() (gives, over bool, peak float32) {
 func (m *Mixer) SetLevels(under float32, hearMic bool) {
 	m.mu.Lock()
 	m.under, m.hearMic = under, hearMic
+	m.mu.Unlock()
+}
+
+// Mute takes the show away from the person, and from nobody else: the stations,
+// a recording and what the person listens to ahead stay as they are.
+func (m *Mixer) Mute(on bool) {
+	m.mu.Lock()
+	m.muted = on
 	m.mu.Unlock()
 }
 
