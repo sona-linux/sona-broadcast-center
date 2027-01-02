@@ -13,11 +13,12 @@ gi.require_version("Gdk", "3.0")
 gi.require_version("Gtk", "3.0")
 from gi.repository import Atk, Gdk, GLib, Gtk  # noqa: E402
 
-from . import keys, words  # noqa: E402
+from . import autostart, keys, words  # noqa: E402
 from .widgets import List, scrolled  # noqa: E402
 
 SOUNDS = ("mp3", "mp2", "flac", "ogg", "oga", "opus", "wav", "m4a", "m4b", "aac", "wma", "ape", "wv", "aiff", "aif")
 PLAYLISTS = ("m3u8", "m3u")
+SHEETS = ("cue",)        # of recordings
 
 
 def ask(window, title, text, answers, kind=Gtk.MessageType.QUESTION):
@@ -41,7 +42,7 @@ def _music():
     return GLib.get_user_special_dir(GLib.UserDirectory.DIRECTORY_MUSIC) or os.path.expanduser("~")
 
 
-def files(window, title, last, kinds=SOUNDS + PLAYLISTS, folder=False, several=True, button="_Add"):
+def files(window, title, last, kinds=SOUNDS + PLAYLISTS + SHEETS, folder=False, several=True, button="_Add"):
     """Lets the person choose files, or folders. last is where they were before."""
     box = Gtk.FileChooserDialog(
         title=title, transient_for=window, modal=True, select_multiple=several,
@@ -127,11 +128,38 @@ NUMBERS = [     # the setting, its words, the highest value, the step
     ("fade", "Seconds a song takes to _fade out when it is stopped", 15, 0.5),
     ("under_voice", "How loud the music stays while you _talk, in percent", 100, 5),
     ("end_warning", "_Beep this many seconds before a song ends, 0 for never", 120, 5),
+    ("progress_seconds", "Seconds between the _progress beeps, 1 to 60", 60, 1),
     ("mic_reminder", "Remind me of an open _microphone after this many seconds, 0 for never", 3600, 30),
+    ("keep_playlists", "_Days until a playlist made for an hour is deleted, 0 for never", 365, 1),
 ]
 
 
-def settings(window, now, devices):
+RECORDINGS = [("mp3-128", "MP3, 128 kilobits, small"), ("mp3-192", "MP3, 192 kilobits, good"),
+              ("mp3-320", "MP3, 320 kilobits, very good"), ("flac", "FLAC, loses nothing, large")]
+
+
+def _folder_button(window, folder, usual):
+    """A button that says the folder for recordings, and lets the person choose
+    another one. Its folder is in .folder; "" is the usual one."""
+    button = Gtk.Button()
+    button.folder = folder
+
+    def show():
+        button.set_label(button.folder or usual)
+        button.get_accessible().set_name(f"Folder for recordings: {button.folder or usual}")
+
+    def choose(_button):
+        got = files(window, "The folder for recordings", button.folder or usual, folder=True, several=False,
+                    button="_Choose")
+        if got:
+            button.folder = "" if got[0] == usual else got[0]
+            show()
+    button.connect("clicked", choose)
+    show()
+    return button
+
+
+def settings(window, now, devices, record_folder=""):
     """Changes the settings. Gives back the new ones, or None."""
     box, grid = _form(window, "Settings", "_Save")
     outputs, microphones = devices["outputs"], devices["microphones"]
@@ -163,6 +191,16 @@ def settings(window, now, devices):
         row += 1
     own = Gtk.CheckButton(label="Hear my _own voice in the headphones", use_underline=True, active=now["hear_mic"])
     grid.attach(own, 0, row, 2, 1)
+    where = _folder_button(box, now["record_folder"], record_folder)
+    _row(grid, row + 1, "_Recordings go into the folder", where)
+    kind = Gtk.ComboBoxText()
+    for name, label in RECORDINGS:
+        kind.append(name, label)
+    kind.set_active_id(now["record_as"])
+    _row(grid, row + 2, "_Kind of recording", kind)
+    each = Gtk.CheckButton(label="Record e_very show by itself while I am on the air", use_underline=True,
+                           active=now["record_on_air"])
+    grid.attach(each, 0, row + 3, 2, 1)
     box.show_all()
     choices["hear_on"].grab_focus()
     got = None
@@ -172,6 +210,7 @@ def settings(window, now, devices):
             number.update()     # what was typed and not yet taken
             got[name] = number.get_value()
         got["hear_mic"] = own.get_active()
+        got.update(record_folder=where.folder, record_as=kind.get_active_id(), record_on_air=each.get_active())
     box.destroy()
     return got
 
@@ -265,16 +304,17 @@ def station(window, now=None, password="", button="_Save"):
     return got
 
 
-class Stations(Gtk.Dialog):
-    """The list of stations, and what can be done with them. window does it:
-    station_add(), station_change(s), station_use(s) and station_remove(s)."""
+class Lines(Gtk.Dialog):
+    """A list of things that are used or not, and what can be done with them:
+    Enter changes one, Space uses it or not, Delete removes it, Control+N adds
+    one. do has what does it, by the names of the buttons."""
 
-    def __init__(self, window):
-        super().__init__(title="Your stations", transient_for=window, modal=True, default_width=640, default_height=360)
-        self.owner = window
-        self.stations = []
-        self.list = List("Stations")
-        self.list.connect("row-activated", lambda *_a: self.with_one(window.station_change))
+    def __init__(self, window, title, name, add, empty, do):
+        super().__init__(title=title, transient_for=window, modal=True, default_width=640, default_height=360)
+        self.owner, self.empty, self.do = window, empty, do
+        self.things = []
+        self.list = List(name)
+        self.list.connect("row-activated", lambda *_a: self.with_one("change"))
         self.list.connect("key-press-event", self.on_list_key)
         self.connect("key-press-event", self.on_key)
         self.list.connect("cursor-changed", lambda *_a: self.name_buttons())
@@ -285,47 +325,46 @@ class Stations(Gtk.Dialog):
         inside.pack_start(scrolled(self.list), True, True, 0)
         row = Gtk.Box(spacing=6)
         self.buttons = {}
-        for name, label, do in (("add", "_Add a station", window.station_add),
-                                ("change", "C_hange", lambda: self.with_one(window.station_change)),
-                                ("use", "_Use it", lambda: self.with_one(window.station_use)),
-                                ("remove", "_Remove", lambda: self.with_one(window.station_remove))):
-            self.buttons[name] = Gtk.Button(label=label, use_underline=True)
-            self.buttons[name].connect("clicked", lambda _b, do=do: do())
-            row.pack_start(self.buttons[name], False, False, 0)
+        for button, label in (("add", add), ("change", "C_hange"), ("use", self.use_words(None)), ("remove", "_Remove")):
+            self.buttons[button] = Gtk.Button(label=label, use_underline=True)
+            self.buttons[button].connect("clicked", lambda _b, button=button: (
+                self.do["add"]() if button == "add" else self.with_one(button)))
+            row.pack_start(self.buttons[button], False, False, 0)
         inside.pack_start(row, False, False, 0)
         self.add_button("_Close", Gtk.ResponseType.CLOSE)
         self.show_all()
 
-    def fill(self, stations, stream):
-        self.stations = stations
-        states = {one["id"]: one["state"] for one in stream.get("stations") or []}
-        self.list.fill([(s["id"], words.station(s, states.get(s["id"]))) for s in stations])
-        self.about.set_text("Control+B in the main window sends your show to every station that is used." if stations
-                            else "There is no station yet. Control+N adds one.")
+    def use_words(self, thing):
+        raise NotImplementedError
+
+    def show_things(self, things, lines, about):
+        self.things = things
+        self.list.fill(lines)
+        self.about.set_text(about if things else self.empty)
         self.name_buttons()
 
     def one(self):
-        return next((s for s in self.stations if s["id"] == self.list.current()), None)
+        return next((s for s in self.things if s["id"] == self.list.current()), None)
 
-    def with_one(self, do):
+    def with_one(self, what):
         s = self.one()
         if s:
-            do(s)
+            self.do[what](s)
         else:
-            self.owner.say("There is no station yet. Control+N adds one.")
+            self.owner.say(self.empty)
 
     def name_buttons(self):
         s = self.one()
         for name in ("change", "use", "remove"):
             self.buttons[name].set_sensitive(bool(s))
-        self.buttons["use"].set_label("Do not _use it" if s and s["use"] else "_Use it")
+        self.buttons["use"].set_label(self.use_words(s))
 
     def on_key(self, _dialog, event):
         """Control+N works on the buttons too: an empty list has no line to be on."""
         held = event.state & Gtk.accelerator_get_default_mod_mask()
         if Gdk.keyval_name(event.keyval) not in ("n", "N") or held != Gdk.ModifierType.CONTROL_MASK:
             return False
-        self.owner.station_add()
+        self.do["add"]()
         return True
 
     def on_list_key(self, _list, event):
@@ -333,22 +372,276 @@ class Stations(Gtk.Dialog):
         if event.state & Gtk.accelerator_get_default_mod_mask():
             return False
         elif key in ("space", "KP_Space"):
-            self.with_one(self.owner.station_use)
+            self.with_one("use")
         elif key in ("Delete", "KP_Delete"):
-            self.with_one(self.owner.station_remove)
+            self.with_one("remove")
         else:
             return False
         return True
 
     def show_new(self, number):
-        """Goes to a station that was just added."""
+        """Goes to a line that was just added."""
         self.list.go(number)
         self.list.grab_focus()
 
     def start(self):
-        (self.list if self.stations else self.buttons["add"]).grab_focus()
+        (self.list if self.things else self.buttons["add"]).grab_focus()
         self.run()
         self.destroy()
+
+
+class Stations(Lines):
+    """The list of stations."""
+
+    def __init__(self, window):
+        super().__init__(window, "Your stations", "Stations", "_Add a station",
+                         "There is no station yet. Control+N adds one.",
+                         {"add": window.station_add, "change": window.station_change, "use": window.station_use,
+                          "remove": window.station_remove})
+
+    def use_words(self, s):
+        return "Do not _use it" if s and s["use"] else "_Use it"
+
+    def fill(self, stations, stream):
+        states = {one["id"]: one["state"] for one in stream.get("stations") or []}
+        self.show_things(stations, [(s["id"], words.station(s, states.get(s["id"]))) for s in stations],
+                         "Control+B in the main window sends your show to every station that is used.")
+
+
+class Schedule(Lines):
+    """The list of what plays by itself, and when."""
+
+    def __init__(self, window):
+        super().__init__(window, "Your schedule", "Schedule", "_Add an entry",
+                         "The schedule is empty. Control+N adds something that plays by itself, and Control+Shift+N a "
+                         "rotation that fills every hour.",
+                         {"add": window.entry_add, "change": window.entry_change, "use": window.entry_use,
+                          "remove": window.entry_remove})
+        self.list.set_size_request(-1, 160)
+        row = Gtk.Box(spacing=6)
+        rotation = Gtk.Button(label="Add a r_otation for every hour", use_underline=True)
+        rotation.connect("clicked", lambda _b: window.rotation_add())
+        made = Gtk.Button(label="Open the folder of _playlists", use_underline=True)
+        made.connect("clicked", lambda _b: window.open_playlists())
+        self.on = Gtk.CheckButton(label="The schedule is switched o_n", use_underline=True)
+        self.on.connect("toggled", self.switched)
+        for w in (rotation, made, self.on):
+            row.pack_start(w, False, False, 0)
+        self.with_computer = Gtk.CheckButton(label="S_tart with the computer, and go on with the schedule if it is switched on",
+                                             use_underline=True, active=autostart.is_on())
+        self.with_computer.connect("toggled", lambda check: window.start_with_computer(check.get_active()))
+        for w in (row, self.with_computer):
+            self.get_content_area().pack_start(w, False, False, 0)
+            w.show_all()
+
+    def switched(self, check):
+        if check.get_active() == bool(self.owner.settings.get("schedule_off")):
+            self.owner.act_schedule_use()
+
+    def on_key(self, dialog, event):
+        held = event.state & Gtk.accelerator_get_default_mod_mask()
+        both = Gdk.ModifierType.CONTROL_MASK | Gdk.ModifierType.SHIFT_MASK
+        name = Gdk.keyval_name(event.keyval)
+        if held == both and name in ("n", "N", "d", "D"):
+            self.owner.rotation_add() if name in "nN" else self.owner.act_schedule_use()
+            return True
+        return super().on_key(dialog, event)
+
+    def use_words(self, e):
+        return "S_witch it off" if e and e["on"] else "S_witch it on"
+
+    def fill(self, schedule):
+        off = bool(self.owner.settings.get("schedule_off"))
+        self.on.set_active(not off)
+        self.show_things(schedule, [(e["id"], words.entry(e)) for e in schedule], "The whole schedule is switched off. "
+                         "Control+Shift+D switches it on." if off else (words.next_entry(schedule) or "Everything is switched off.") + " The schedule goes on when this "
+                         "program is closed." + ("" if autostart.is_on() else " After the computer was restarted, open it once."))
+
+
+def _source(path):
+    """A song, folder or playlist in the list of an entry."""
+    kind = "folder" if os.path.isdir(path) else "playlist" if path.lower().endswith(
+        tuple("." + p for p in PLAYLISTS)) else "cue sheet" if path.lower().endswith(".cue") else "song"
+    name = os.path.basename(path) if kind == "folder" else os.path.splitext(os.path.basename(path))[0]
+    return f"{'' if os.path.exists(path) else 'Missing: '}{name}, {kind} in {os.path.basename(os.path.dirname(path)) or '/'}"
+
+
+REPEATS = [("every", "Every day", range(7)), ("work", "Monday to Friday", range(5)),
+           ("weekend", "Saturday and Sunday", (5, 6))] + [
+    (str(n), f"Every week on {day}", (n,)) for n, day in enumerate(words.DAYS)]
+TAKES = [("all", "Everything"), ("one", "One playlist, folder or song of the list, the next one each time"),
+         ("songs", "Some songs, going on where it stopped the last time"),
+         ("hours", "A new playlist for each hour, one song from each of the list in turn")]
+EVERY = [(1, "hour")] + [(n, f"{n} hours") for n in (2, 3, 4, 6, 8, 12, 24)]
+YEAR = [("all", "The whole year"), ("months", "Only in the months that are checked below"),
+        ("dates", "Only from one date to another, every year")]
+STARTS = [("after", "When the song that is playing ends"), ("now", "At once, and what is playing fades out"),
+          ("end", "At the end of the running order")]
+NEW_ENTRY = {"name": "", "minute": 360, "days": list(range(7)), "paths": [], "take": "all", "count": 10, "mix": False,
+             "start": "after", "until": 0, "every": 1, "months": [], "from": "", "to": ""}
+ROTATION = dict(NEW_ENTRY, minute=0, take="hours", mix=True)
+
+
+def _choice(some, now):
+    box = Gtk.ComboBoxText()
+    for name, label in some:
+        box.append(name, label)
+    box.set_active_id(now)
+    return box
+
+
+def entry(window, now=None, last=None, rotation=False):
+    """A new entry of the schedule, or the one in now. Gives its settings, or
+    None. rotation is for a new one with a playlist for each hour. last is the folder where files were chosen before."""
+    box, grid = _form(window, f"Change {now['name']}" if now else "New rotation for every hour" if rotation else
+                      "New entry of the schedule", "_Save")
+    now = dict(NEW_ENTRY, **(now or (ROTATION if rotation else {})))
+    name = Gtk.Entry(text=now["name"], activates_default=True)
+    _row(grid, 0, "_Name, or nothing for the name of what is played", name)
+    clock = Gtk.Entry(text=words.minute(now["minute"]), activates_default=True)
+    _row(grid, 1, "_Time, such as 6:30 PM", clock)
+    each = now["take"] == "hours"
+    all_day = Gtk.CheckButton(label="A_ll day, every hour", use_underline=True,
+                              active=not each or not now["minute"] and not now["until"])
+    grid.attach(all_day, 1, 2, 1, 1)
+    until = Gtk.Entry(text=words.minute(now["until"]) if each else "", activates_default=True)
+    _row(grid, 3, "_Until, such as 11:00 PM", until)
+    known = next((i for i, _label, days in REPEATS if list(days) == now["days"]), "some")
+    repeat = _choice([(i, label) for i, label, _days in REPEATS] + [("some", "The days that are checked below")], known)
+    _row(grid, 4, "_Days", repeat)
+    week = Gtk.Box(spacing=6)
+    checks = [Gtk.CheckButton(label=day, active=n in now["days"]) for n, day in enumerate(words.DAYS)]
+    for c in checks:
+        week.pack_start(c, False, False, 0)
+    grid.attach(week, 1, 5, 1, 1)
+    year = _choice(YEAR, "dates" if now["from"] else "months" if now["months"] else "all")
+    _row(grid, 6, "Time of the _year", year)
+    twelve = Gtk.Grid(column_spacing=6)
+    months = [Gtk.CheckButton(label=m, active=n in now["months"]) for n, m in enumerate(words.MONTHS, 1)]
+    for n, c in enumerate(months):
+        twelve.attach(c, n % 6, n // 6, 1, 1)
+    grid.attach(twelve, 1, 7, 1, 1)
+    first, final = (Gtk.Entry(text=words.date(now[name]) if now[name] else "", activates_default=True) for name in ("from", "to"))
+    _row(grid, 8, "First day, such as December _1", first)
+    _row(grid, 9, "Last day, such as December _26", final)
+    paths = list(now["paths"])
+    sources = List("What is played")
+    frame = scrolled(sources, 70)
+    frame.set_vexpand(True)
+    _row(grid, 10, "What is _played", frame)
+    grid.get_child_at(0, 10).set_mnemonic_widget(sources)
+    row = Gtk.Box(spacing=6)
+    add, folder, remove = (Gtk.Button(label=label, use_underline=True) for label in (
+        "_Add songs or playlists", "Add a _folder", "_Remove from the list"))
+    for b in (add, folder, remove):
+        row.pack_start(b, False, False, 0)
+    grid.attach(row, 1, 11, 1, 1)
+    take = _choice(TAKES, now["take"])
+    _row(grid, 12, "_Each time", take)
+    count = Gtk.SpinButton.new_with_range(1, 500, 1)
+    count.set_value(now["count"])
+    count.set_activates_default(True)
+    _row(grid, 13, "_How many songs each time", count)
+    mix = Gtk.CheckButton(label="_Mix the songs", use_underline=True, active=now["mix"])
+    grid.attach(mix, 1, 15, 1, 1)
+    start = _choice(STARTS, now["start"])
+    _row(grid, 16, "It _begins", start)
+    often = words.every(now)
+    often = _choice([(str(n), label) for n, label in EVERY + ([] if often in dict(EVERY) else [(often, f"{often} hours")])],
+                    str(often))
+    _row(grid, 14, "A new playlist e_very", often)
+
+    def show(go=None):
+        sources.fill([(p, _source(p)) for p in paths])
+        remove.set_sensitive(bool(paths))
+        if go:
+            sources.go(go)
+            sources.grab_focus()
+
+    def bring(as_folder):
+        got = files(box, "Add folders" if as_folder else "Add songs or playlists",
+                    os.path.dirname(paths[-1]) if paths else last, folder=as_folder)
+        paths.extend(p for p in got if p not in paths)
+        if got:
+            show(got[0])
+
+    def take_out(*_a):
+        gone = sources.current()
+        if gone in paths:
+            paths.remove(gone)
+            show()
+            (sources if paths else add).grab_focus()
+
+    def on_sources_key(_list, event):
+        if Gdk.keyval_name(event.keyval) in ("Delete", "KP_Delete"):
+            take_out()
+            return True
+        return False
+
+    def fit(*_a):
+        """Only what counts can be reached."""
+        each, part = take.get_active_id() == "hours", year.get_active_id()
+        for n, there in ((1, not each or not all_day.get_active()), (2, each), (3, each and not all_day.get_active()),
+                         (5, repeat.get_active_id() == "some"), (7, part == "months"), (8, part == "dates"),
+                         (9, part == "dates"), (13, take.get_active_id() == "songs"), (14, each)):
+            for side in (0, 1):
+                w = grid.get_child_at(side, n)
+                if w:
+                    w.set_visible(there)
+    add.connect("clicked", lambda _b: bring(False))
+    folder.connect("clicked", lambda _b: bring(True))
+    remove.connect("clicked", take_out)
+    sources.connect("key-press-event", on_sources_key)
+    for w in (repeat, take, year):
+        w.connect("changed", fit)
+    all_day.connect("toggled", fit)
+    show()
+    # Rows that are not needed are hidden before the window gets its size, or it
+    # is higher than a small screen.
+    box.get_content_area().show_all()
+    fit()
+    box.show()
+    name.grab_focus()
+    got = None
+    while box.run() == Gtk.ResponseType.OK:
+        count.update()
+        typed = clock.get_text().strip()
+        # What was shown counts as it is, also where times are written differently.
+        minute = now["minute"] if typed == words.minute(now["minute"]) else words.minute_of(typed)
+        days = next((list(d) for i, _label, d in REPEATS if i == repeat.get_active_id()),
+                    [n for n, c in enumerate(checks) if c.get_active()])
+        each, part, end = take.get_active_id() == "hours", year.get_active_id(), 0
+        if each and all_day.get_active():
+            minute = 0
+        elif each:
+            end = words.minute_of(until.get_text())
+        some = [n for n, c in enumerate(months, 1) if c.get_active()] if part == "months" else []
+        dates = [words.date_of(w.get_text()) for w in (first, final)] if part == "dates" else ["", ""]
+        wrong = None
+        if minute is None:
+            wrong = clock, "That is not a time.", "Write it as 6:30 PM."
+        elif end is None:
+            wrong = until, "That is not a time.", "Write it as 11:00 PM."
+        elif each and (minute % 60 or end % 60):
+            wrong = (clock if minute % 60 else until), "A rotation begins and ends at a full hour.", "Write it as 6:00 PM."
+        elif part == "months" and not some:
+            wrong = months[0], "No month is checked.", "Check at least one month, or choose the whole year."
+        elif None in dates:
+            wrong = (first if dates[0] is None else final), "That is not a date.", "Write it as December 1."
+        elif not days:
+            wrong = checks[0], "No day is checked.", "Check at least one day, or choose every day."
+        elif not paths:
+            wrong = add, "There is nothing to play in it yet.", "Add songs, playlists or a folder."
+        if wrong:
+            tell(box, wrong[1], wrong[2], Gtk.MessageType.WARNING)
+            wrong[0].grab_focus()
+            continue
+        got = {"name": name.get_text(), "minute": minute, "days": days, "paths": paths, "take": take.get_active_id(),
+               "count": int(count.get_value()), "mix": mix.get_active(), "start": start.get_active_id(),
+               "until": end, "every": int(often.get_active_id()) if each else 1, "months": some, "from": dates[0], "to": dates[1]}
+        break
+    box.destroy()
+    return got
 
 
 def show_help(window):

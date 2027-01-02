@@ -147,8 +147,8 @@ func TestPlaylists(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []Track{{filepath.Join(dir, "sub/a song.mp3"), "A Song", "Some One", 215},
-		{"/music/b.ogg", "Only a name", "", 0}, {"/music/c d.flac", "c d", "", 0}}
+	want := []Track{{filepath.Join(dir, "sub/a song.mp3"), "A Song", "Some One", 215, ""},
+		{"/music/b.ogg", "Only a name", "", 0, ""}, {"/music/c d.flac", "c d", "", 0, ""}}
 	for i, w := range want {
 		if i >= len(got) || *got[i] != w {
 			t.Fatalf("read %+v", got[i])
