@@ -293,3 +293,16 @@ func TestAScheduleForMonths(t *testing.T) {
 		t.Error("without a schedule the engine stays for nobody")
 	}
 }
+
+func TestAFolderThatIsALink(t *testing.T) {
+	dir := t.TempDir()
+	real, link := filepath.Join(dir, "real"), filepath.Join(dir, "link")
+	os.Mkdir(real, 0o755)
+	os.WriteFile(filepath.Join(real, "1.mp3"), nil, 0o644)
+	if err := os.Symlink(real, link); err != nil {
+		t.Fatal(err)
+	}
+	if got := expand([]string{link}); len(got) != 1 || got[0] != filepath.Join(link, "1.mp3") {
+		t.Error(got)
+	}
+}
