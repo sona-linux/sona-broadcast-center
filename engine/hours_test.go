@@ -221,7 +221,7 @@ func TestAPlaylistForEachHour(t *testing.T) {
 		t.Error("what the person changed was written over")
 	}
 	b, _ = os.ReadFile(filepath.Join(r.s.playlistFolder, "My-Rotation", "Sunday December 27th, 2026 3:00 AM.m3u8"))
-	if strings.Contains(string(b), "a1") || !strings.Contains(string(b), "b1") {
+	if strings.Contains(string(b), "a1.wav") || !strings.Contains(string(b), "b1.wav") {
 		t.Error(string(b))
 	}
 	// Made once, and only more when there are few.
@@ -395,7 +395,7 @@ func TestNewSongsInAFolder(t *testing.T) {
 	if n := r.said("generated"); len(n) != 1 || n[0].Count != 22 { // not the other rotation's, and not the changed one
 		t.Error(n)
 	}
-	if text := all(); !strings.Contains(text, "n1") || !strings.Contains(text, "n2") {
+	if text := all(); !strings.Contains(text, "n1.wav") || !strings.Contains(text, "n2.wav") {
 		t.Error(text)
 	}
 	if now, _ := os.ReadFile(mine); string(now) != string(b) {
@@ -424,28 +424,28 @@ func TestNewSongsInAFolder(t *testing.T) {
 	if n := r.said("folders-changed"); len(n) != 1 || n[0].Gone != 1 || n[0].Count != 0 {
 		t.Error(n)
 	}
-	if strings.Contains(all(), "late") {
+	if strings.Contains(all(), "late.wav") {
 		t.Error("a song that is gone is still in a playlist")
 	}
 	// A disk that is not there: what was made stays. It comes back with more.
 	r.said("")
 	os.Rename(a, a+" away")
 	look()
-	if !strings.Contains(all(), "n1") || len(r.said("schedule-empty")) != 0 {
+	if !strings.Contains(all(), "n1.wav") || len(r.said("schedule-empty")) != 0 {
 		t.Error("the playlists of a disk that is away are gone")
 	}
 	longSongs(t, a+" away", 1000, "back")
 	os.Rename(a+" away", a)
 	r.s.quiet = 0
 	look()
-	if n := r.said("folders-changed"); len(n) != 1 || n[0].Count != 1 || !strings.Contains(all(), "back") {
+	if n := r.said("folders-changed"); len(n) != 1 || n[0].Count != 1 || !strings.Contains(all(), "back.wav") {
 		t.Error(n)
 	}
 	// What came while the program was closed is found after the start.
 	longSongs(t, a, 1000, "closed")
 	r.s.watched = nil
 	look()
-	if !strings.Contains(all(), "closed") {
+	if !strings.Contains(all(), "closed.wav") {
 		t.Error("new songs from before the start are not found")
 	}
 	// Not while the schedule is off; but when it is on again.
@@ -458,7 +458,7 @@ func TestNewSongsInAFolder(t *testing.T) {
 	}
 	r.must(request{Do: "schedule-use", On: true})
 	look()
-	if !strings.Contains(all(), "off") {
+	if !strings.Contains(all(), "off.wav") {
 		t.Error("not found after it was switched on")
 	}
 	r.must(request{Do: "entry-remove", Entry: id})
