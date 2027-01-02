@@ -6,28 +6,31 @@ import (
 	"errors"
 	"math"
 	"net"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 )
 
 // Protocol goes up by one when the window and the engine would no longer
 // understand each other.
-const Protocol = 4
+const Protocol = 13
 
 // The window talks to the engine over a socket, one line of JSON for each
 // thing. It asks {"id": 1, "do": "next"} and is answered {"id": 1, "ok": true}
 // or {"id": 1, "ok": false, "why": "end"}. After "hello" it is also told what
-// happens, as {"event": "order" | "air" | "jingles" | "settings" | "stream" | "note"}.
+// happens, as {"event": "order" | "air" | "jingles" | "settings" | "stream" | "schedule" | "note"}.
 type request struct {
 	ID       int64           `json:"id"`
 	Do       string          `json:"do"`
 	Line     int64           `json:"line"`
 	Lines    []int64         `json:"lines"`
 	After    int64           `json:"after"`
+	Before   int64           `json:"before"`
 	Paths    []string        `json:"paths"`
 	Path     string          `json:"path"`
 	Key      int             `json:"key"`
@@ -39,14 +42,17 @@ type request struct {
 	Settings json.RawMessage `json:"settings"`
 	Password *string         `json:"password"`
 	Station  int64           `json:"station"`
+	Entry    int64           `json:"entry"`
 }
 
 type reply map[string]any
 
 // client is a window that is connected.
 type client struct {
-	conn net.Conn
-	out  chan []byte
+	conn  net.Conn
+	out   chan []byte
+	front bool         // the person is in it
+	scans atomic.Int64 // goes up when what it wanted to be scanned is not wanted any more
 }
 
 func (c *client) send(v any) {
@@ -100,7 +106,9 @@ func (s *Show) read(c *client) {
 	s.post <- func() {
 		delete(s.windows, c)
 		s.aloneSince = s.now()
+		c.scans.Add(1)
 		close(c.out)
+		c.out = nil // An answer that took a while goes nowhere now.
 	}
 }
 
@@ -175,6 +183,16 @@ func withStation(f func(s *Show, st *Station, r *request) reply) func(*Show, *cl
 	})
 }
 
+func withEntry(f func(s *Show, e *Entry, r *request) reply) func(*Show, *client, *request, func(reply)) reply {
+	return simple(func(s *Show, r *request) reply {
+		e := s.entry(r.Entry)
+		if e == nil {
+			return refused("gone-entry")
+		}
+		return f(s, e, r)
+	})
+}
+
 func simple(f func(s *Show, r *request) reply) func(*Show, *client, *request, func(reply)) reply {
 	return func(s *Show, _ *client, r *request, _ func(reply)) reply { return f(s, r) }
 }
@@ -186,11 +204,16 @@ func init() {
 		"hello": func(s *Show, c *client, _ *request, _ func(reply)) reply {
 			s.windows[c] = true
 			return reply{"ok": true, "protocol": Protocol, "order": s.orderNow(), "air": s.airNow(),
-				"jingles": s.jinglesNow(), "settings": s.set, "stream": s.streamNow(), "notes": s.notes}
+				"jingles": s.jinglesNow(), "settings": s.set, "record_folder": usualRecordFolder(), "playlist_folder": s.playlistFolder, "stream": s.streamNow(), "schedule": s.scheduleNow(), "notes": s.notes}
 		},
 		"bye": func(s *Show, c *client, _ *request, _ func(reply)) reply {
 			delete(s.windows, c) // The show goes on without a window, as the person wants.
 			s.aloneSince = s.now()
+			return reply{"ok": true}
+		},
+		// Whether the person is in this window: then there are no progress beeps.
+		"front": func(s *Show, c *client, r *request, _ func(reply)) reply {
+			c.front = r.On
 			return reply{"ok": true}
 		},
 		"quit": simple(func(s *Show, _ *request) reply {
@@ -200,11 +223,11 @@ func init() {
 
 		// the show
 		"next": simple(func(s *Show, _ *request) reply {
-			song := func(l *Line) bool { return !l.isBreak() }
-			if s.upNext() == nil || s.cur == nil && !slices.ContainsFunc(s.lines[s.pos:], song) {
+			if s.cur != nil && s.following() == nil || s.cur == nil && !s.goesOn() {
 				return refused("end")
 			}
-			if !s.next(true) {
+			r := s.recorder
+			if !s.next(true) && (r == nil || s.recorder == r) { // Only the recording had to stop.
 				return refused("left-out") // Each was already said.
 			}
 			return reply{"ok": true}
@@ -248,6 +271,12 @@ func init() {
 			}
 			return outcome(s.goOnAir())
 		}),
+		"record": simple(func(s *Show, r *request) reply {
+			if r.On {
+				return outcome(s.record(false))
+			}
+			return outcome(s.recordStop())
+		}),
 		"station":        simple(func(s *Show, r *request) reply { return s.changeStation(r) }), // a new one with station 0
 		"station-use":    withStation((*Show).useStation),
 		"station-remove": withStation((*Show).removeStation),
@@ -256,15 +285,34 @@ func init() {
 			return reply{"ok": true, "password": s.passwords[st.key()]}
 		}),
 
+		// the schedule
+		"entry":        simple(func(s *Show, r *request) reply { return s.changeEntry(r) }), // a new one with entry 0
+		"entry-use":    withEntry((*Show).useEntry),
+		"entry-remove": withEntry((*Show).removeEntry),
+		"schedule-use": simple(func(s *Show, r *request) reply { return s.useSchedule(r.On) }), // all of it
+
+		"schedule-start": simple(func(s *Show, _ *request) reply { return s.startSchedule() }),
+
 		// the running order
-		"add": func(s *Show, _ *client, r *request, answer func(reply)) reply {
-			s.add(r.Paths, r.After, answer)
+		"add": func(s *Show, c *client, r *request, answer func(reply)) reply {
+			s.add(r.Paths, r.After, s.reading(c), answer)
 			return nil
 		},
-		"open": func(s *Show, _ *client, r *request, answer func(reply)) reply {
-			s.open(r.Path, r.After, r.Replace, answer)
+		"open": func(s *Show, c *client, r *request, answer func(reply)) reply {
+			s.open(r.Path, r.After, r.Replace, s.reading(c), answer)
 			return nil
 		},
+		// how many songs are in some files and folders, before they are saved
+		"scan": func(s *Show, c *client, r *request, answer func(reply)) reply {
+			s.scan(c, r.Paths, answer)
+			return nil
+		},
+		"scan-stop": func(_ *Show, c *client, _ *request, _ func(reply)) reply {
+			c.scans.Add(1)
+			return reply{"ok": true}
+		},
+		// a place where a recording starts: a new one, or other values for one
+		"record-here": simple((*Show).recordHere),
 		"save": simple(func(s *Show, r *request) reply {
 			tracks := make([]*Track, len(s.lines))
 			for i, l := range s.lines {
@@ -378,14 +426,66 @@ func (s *Show) micTones(open bool) {
 	s.mix.Add(NewTones(70, tones...))
 }
 
-// add puts files, folders and playlists into the running order, after a line.
-func (s *Show) add(paths []string, after int64, answer func(reply)) {
+// reading gives what tells a window now and then how far something is that it
+// asked for. It is called beside the loop.
+func (s *Show) reading(c *client) func(reply) {
+	say := newPace(s.sayEvery)
+	return func(far reply) {
+		if say.due() {
+			far["event"] = "reading"
+			s.post <- func() { c.send(far) }
+		}
+	}
+}
+
+// scan counts the songs in files, folders and playlists.
+func (s *Show) scan(c *client, paths []string, answer func(reply)) {
+	lib, far, mine := s.library(), s.reading(c), c.scans.Load()
 	s.later(func() func() {
+		found := 0
+		lib.step = func(sound bool) bool {
+			if sound {
+				found++
+			}
+			far(reply{"songs": found})
+			return c.scans.Load() == mine
+		}
+		songs := 0
+		for _, p := range paths {
+			if c.scans.Load() != mine {
+				break
+			}
+			if _, err := os.Stat(p); err == nil {
+				songs += len(lib.inside(p))
+				found = songs
+			}
+		}
+		return func() { answer(reply{"ok": true, "songs": songs}) }
+	})
+}
+
+// add puts files, folders and playlists into the running order, after a line.
+func (s *Show) add(paths []string, after int64, far func(reply), answer func(reply)) {
+	lib := s.library()
+	s.later(func() func() {
+		found := 0
+		step := func(sound bool) bool {
+			if sound {
+				found++
+			}
+			far(reply{"songs": found})
+			return true
+		}
 		var tracks []*Track
 		var bad []string
-		for _, p := range expand(paths) {
+		for _, p := range expandTold(paths, step) {
 			if isPlaylist(p) {
-				if in, err := ReadPlaylist(p); err == nil {
+				if in, err := lib.playlist(p); err == nil {
+					// A recording that was chosen together with its cue sheet
+					// comes once.
+					if strings.EqualFold(filepath.Ext(p), ".cue") && slices.Contains(paths, in[0].Path) {
+						continue
+					}
 					tracks = append(tracks, in...)
 					continue
 				}
@@ -397,7 +497,7 @@ func (s *Show) add(paths []string, after int64, answer func(reply)) {
 			files[i] = t.Path
 		}
 		var lines []*Line
-		for i, t := range ProbeAll(files) {
+		for i, t := range probeAll(files, func(n int) { far(reply{"count": n, "of": len(files)}) }) {
 			if t == nil {
 				bad = append(bad, filepath.Base(files[i]))
 				continue
@@ -410,9 +510,10 @@ func (s *Show) add(paths []string, after int64, answer func(reply)) {
 
 // open reads a running order that was saved. Songs that can't be found stay in
 // it, so that the person sees what is missing.
-func (s *Show) open(path string, after int64, replace bool, answer func(reply)) {
+func (s *Show) open(path string, after int64, replace bool, far func(reply), answer func(reply)) {
+	lib := s.library()
 	s.later(func() func() {
-		tracks, err := ReadPlaylist(path)
+		tracks, err := lib.playlist(path)
 		if err != nil {
 			return func() { answer(refused(reason(err))) }
 		}
@@ -422,7 +523,7 @@ func (s *Show) open(path string, after int64, replace bool, answer func(reply)) 
 		}
 		var bad []string
 		lines := make([]*Line, len(tracks))
-		for i, t := range ProbeAll(files) {
+		for i, t := range probeAll(files, func(n int) { far(reply{"count": n, "of": len(files)}) }) {
 			if t == nil {
 				lines[i] = &Line{Track: *tracks[i], Missing: true}
 				bad = append(bad, tracks[i].Title)
@@ -467,11 +568,12 @@ func (s *Show) change(some json.RawMessage) reply {
 	if err := json.Unmarshal(some, &set); err != nil {
 		return reply{"ok": false, "why": "not-understood", "detail": err.Error()}
 	}
-	set.Jingles, set.Stations = was.Jingles, was.Stations
+	set.Jingles, set.Stations, set.ScheduleOff = was.Jingles, was.Stations, was.ScheduleOff
 	set.tidy()
 	s.set, s.newSet = set, true
 	s.saveSettings()
 	s.mix.SetLevels(float32(set.UnderVoice/100), set.HearMic)
+	s.mix.Mute(set.Muted)
 	for _, o := range []struct{ name, was, is string }{{"monitor", was.HearOn, set.HearOn},
 		{"cue", was.ListenOn, set.ListenOn}, {"program", was.AlsoTo, set.AlsoTo}} {
 		if o.was != o.is {
@@ -545,9 +647,15 @@ func (s *Show) orderNow() reply {
 func (s *Show) airNow() reply {
 	tenth := func(x float64) float64 { return math.Round(x*10) / 10 }
 	a := reply{"automatic": s.automatic, "microphone": s.micOn}
+	if s.recorder != nil {
+		a["recording"] = reply{"file": s.recorder.path, "since": s.recorder.began}
+	}
 	if s.cur != nil {
 		a["line"] = s.cur.line.ID
 		a["position"] = tenth(s.cur.voice.Position())
+		if m := s.cur.parts.mark(); m != nil {
+			a["part"] = m
+		}
 		if left, known := s.left(); known {
 			a["left"] = tenth(left)
 		}
@@ -559,8 +667,12 @@ func (s *Show) airNow() reply {
 	slices.Sort(keys)
 	a["jingles"] = keys
 	if s.listening != nil {
-		a["listening"] = reply{"line": s.listening.Line, "key": s.listening.Key,
+		listening := reply{"line": s.listening.Line, "key": s.listening.Key,
 			"position": tenth(s.listening.voice.Position()), "length": s.listening.Length}
+		if m := s.listening.parts.mark(); m != nil {
+			listening["part"] = m
+		}
+		a["listening"] = listening
 	}
 	return a
 }
@@ -591,6 +703,7 @@ func (s *Show) flush() {
 			{"jingles", s.newJingles, func() any { return s.jinglesNow() }},
 			{"settings", s.newSet, func() any { return s.set }},
 			{"stream", s.newStream, func() any { return s.streamNow() }},
+			{"schedule", s.newSchedule, func() any { return s.scheduleNow() }},
 			{"air", s.newAir || moving, func() any { return s.airNow() }},
 		} {
 			if !e.is {
@@ -606,4 +719,5 @@ func (s *Show) flush() {
 		s.airSent = now
 	}
 	s.newOrder, s.newJingles, s.newSet, s.newAir, s.newStream = false, false, false, false, false
+	s.newSchedule = false
 }
