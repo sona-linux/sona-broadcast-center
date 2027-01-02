@@ -397,6 +397,13 @@ def both(names):
     return " and ".join(filter(None, (", ".join(names[:-1]), names[-1])))
 
 
+def schedule_air(answer):
+    """Where the schedule goes on the air by itself, after "The schedule is on."."""
+    new, before = answer.get("connecting") or [], answer.get("connected") or []
+    return (f" It is being connected to {both(new)}." if new else "") + (f" You are on the air at {both(before)} already."
+                                                                      if before else "")
+
+
 def called(station):
     return station["name"] or station["host"]
 

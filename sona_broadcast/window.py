@@ -282,7 +282,7 @@ class Window(Gtk.ApplicationWindow):
         if self.with_computer:
             self.with_computer = False
             self.engine.ask("schedule-start", self.answered(lambda a: self.both(
-                "Started with the computer. The schedule is on." if a["on"] else
+                "Started with the computer. The schedule is on." + words.schedule_air(a) if a["on"] else
                 "Started with the computer. The schedule is not on, so nothing plays by itself.")))
 
     def told(self, event, message):
@@ -528,7 +528,7 @@ class Window(Gtk.ApplicationWindow):
 
         def done(a):
             if on:
-                self.both("The schedule is switched on.")
+                self.both("The schedule is switched on." + words.schedule_air(a))
             else:
                 n = a.get("dropped")
                 self.both("The schedule is switched off." + (f" {words.count(n, 'song')} of it went out of the running order."
@@ -543,6 +543,10 @@ class Window(Gtk.ApplicationWindow):
             return
         self.show_schedule(self.schedule)
         self.say("From now on it starts with the computer." if on else "It does not start with the computer any more.")
+
+    def schedule_station(self, number):
+        # The screen reader reads the choice itself.
+        self.engine.ask("set", self.answered(), settings={"schedule_station": number})
 
     def open_playlists(self):
         if not os.path.isdir(self.playlist_folder):

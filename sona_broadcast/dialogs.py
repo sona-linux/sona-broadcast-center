@@ -450,7 +450,17 @@ class Schedule(Lines):
         self.with_computer = Gtk.CheckButton(label="S_tart with the computer, and go on with the schedule if it is switched on",
                                              use_underline=True, active=autostart.is_on())
         self.with_computer.connect("toggled", lambda check: window.start_with_computer(check.get_active()))
-        for w in (row, self.with_computer):
+        stations = window.settings["stations"]
+        self.station = _choice([("0", "No station"), ("-1", "Every station that is used")][:2 if stations else 1] +
+                               [(str(st["id"]), words.called(st)) for st in stations], str(window.settings["schedule_station"] if stations else 0))
+        hint = ("The schedule connects to it when it starts with the computer, and when you switch the schedule on." if stations
+                else "There is no station yet. Control+Shift+B in the main window adds one.")
+        self.station.get_accessible().set_description(hint)
+        self.station.set_tooltip_text(hint)
+        self.station.connect("changed", lambda box: window.schedule_station(int(box.get_active_id())))
+        air = Gtk.Grid(column_spacing=12)
+        _row(air, 0, "_Go on the air by itself at", self.station)
+        for w in (row, self.with_computer, air):
             self.get_content_area().pack_start(w, False, False, 0)
             w.show_all()
 

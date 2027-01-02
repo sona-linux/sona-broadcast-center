@@ -922,7 +922,9 @@ func (s *Show) startSchedule() reply {
 		s.automatic, s.newAir, s.keep = true, true, true
 		s.makeAgain, s.resume = true, true
 	}
-	return reply{"ok": true, "on": true}
+	a := reply{"ok": true, "on": true}
+	s.connectSchedule(a)
+	return a
 }
 
 // dropHour takes out what is left of the hour before. What the person added
@@ -944,6 +946,7 @@ func (s *Show) useSchedule(on bool) reply {
 	a := reply{"ok": true}
 	if on {
 		s.makeAgain, s.resume = true, true
+		s.connectSchedule(a)
 	} else if before := len(s.lines); before > 0 {
 		s.remember("schedule-off")
 		if n := s.dropHour(); n > 0 {

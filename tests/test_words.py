@@ -103,6 +103,15 @@ class Stations(unittest.TestCase):
                 self.assertIn("Radio" if what not in ("lost", "still") or still else "air", words.note(n)[1])
 
 
+class OnTheAirByItself(unittest.TestCase):
+    def test_what_is_said(self):
+        self.assertEqual(words.schedule_air({}), "")
+        self.assertEqual(words.schedule_air({"connecting": None, "connected": None}), "")
+        self.assertEqual(words.schedule_air({"connecting": ["A", "B"]}), " It is being connected to A and B.")
+        self.assertEqual(words.schedule_air({"connecting": ["A"], "connected": ["B"]}),
+                         " It is being connected to A. You are on the air at B already.")
+
+
 class Progress(unittest.TestCase):
     def test_what_is_said(self):
         self.assertEqual(words.reading({"songs": 1200}), "Scanning. 1200 songs found so far.")

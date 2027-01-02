@@ -495,6 +495,35 @@ func (s *Show) goOnAir() error {
 	return err
 }
 
+// allUsed stands for every station that is used, in Settings.ScheduleStation.
+const allUsed = -1
+
+// connectSchedule connects the schedule to the station that the person chose for
+// it, when it begins while nobody may be there. What is on the air already stays
+// so. It is not recorded as a broadcast of theirs: it can go on for months.
+// a is told which stations are connected now, and which had the show before.
+func (s *Show) connectSchedule(a reply) {
+	var now, before []string
+	id := s.set.ScheduleStation
+	if id == 0 || !s.scheduled() {
+		return
+	}
+	for i := range s.set.Stations {
+		st := &s.set.Stations[i]
+		switch {
+		case s.streams[st.ID] != nil:
+			before = append(before, st.called())
+		case id != st.ID && (id != allUsed || !st.Use):
+		case s.passwords[st.key()] == "":
+			s.tell(Note{What: "stream-refused", Why: errNoPassword.Error(), Station: st.called(), Still: len(s.streams) > 0, Urgent: true})
+		default:
+			s.connect(st)
+			now = append(now, st.called())
+		}
+	}
+	a["connecting"], a["connected"] = now, before
+}
+
 func (s *Show) connect(st *Station) {
 	if s.streams[st.ID] != nil {
 		return
@@ -676,6 +705,9 @@ func (s *Show) removeStation(st *Station, _ *request) reply {
 	id, key := st.ID, st.key()
 	s.disconnect(id)
 	s.set.Stations = slices.DeleteFunc(s.set.Stations, func(o Station) bool { return o.ID == id })
+	if s.set.ScheduleStation == id {
+		s.set.ScheduleStation = 0 // A new station can get this number.
+	}
 	s.stationsChanged()
 	if _, there := s.passwords[key]; there {
 		delete(s.passwords, key)

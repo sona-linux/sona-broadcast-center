@@ -206,7 +206,11 @@ running order. While your microphone is open, what waits for a song waits for yo
 goes on when this window is closed. After the computer was restarted, open this program once, or check "Start \
 with the computer" in the schedule: then it opens by itself, and goes on with the schedule if that is switched on. The \
 schedule plays the \
-songs; it does not connect you to your station.
+songs. It connects to a station only when you choose one: in the schedule, go to "Go on the air by itself at" with Alt+G \
+and choose one of your stations, or every station that is used. Then it is connected when the program starts with the \
+computer, and each time you switch the schedule on, such as after a live show. When the station does not answer, it is \
+tried again until it does. Where you are on the air already, you stay. The station needs not be one that is used: so \
+Control+B can go to one for your live shows, and the schedule to another.
 
 A rotation fills every hour by itself. In the schedule, Control+Shift+N makes one. Add your folders and playlists to \
 it, and you hear how many songs are in each: one song comes from each in turn, until the hour is full. While many songs are read, you hear every 5 seconds how far it is. For each hour of the next day it makes a playlist, called \

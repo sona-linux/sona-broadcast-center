@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 )
 
 // Settings is what the person chose, in ~/.config/sona-broadcast/settings.json.
@@ -29,6 +30,7 @@ type Settings struct {
 	RecordOnAir  bool   `json:"record_on_air"` // each broadcast is recorded by itself
 
 	ScheduleOff     bool    `json:"schedule_off"`     // the whole schedule rests
+	ScheduleStation int64   `json:"schedule_station"` // where it goes on the air by itself: a station, allUsed, or 0 for nowhere
 	Muted           bool    `json:"muted"`            // the person does not hear the show
 	ProgressBeeps   bool    `json:"progress_beeps"`   // while a song plays and no window is in front
 	ProgressSeconds float64 `json:"progress_seconds"` // between two of them
@@ -59,6 +61,9 @@ func (s *Settings) tidy() {
 	}
 	for i := range s.Stations {
 		s.Stations[i].tidy()
+	}
+	if id := s.ScheduleStation; id != allUsed && !slices.ContainsFunc(s.Stations, func(st Station) bool { return st.ID == id }) {
+		s.ScheduleStation = 0
 	}
 	if s.Stations == nil {
 		s.Stations = []Station{}

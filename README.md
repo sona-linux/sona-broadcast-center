@@ -125,8 +125,9 @@ Automatic is off. "At once" always means at once. Control+Z takes out again what
 the schedule added. Talk breaks inside a playlist are left out.
 
 The schedule goes on when the window is closed. After the computer was
-restarted, open the program once. It plays the songs, and it does not go on air
-by itself.
+restarted, open the program once, or let it start with the computer. It goes on
+the air by itself only when you choose a station for that: see "Going on the air
+by itself".
 
 Every entry can also have a time of the year: only some months, or only from one
 date to another, every year. Outside of that time it does not play.
@@ -182,7 +183,27 @@ the schedule is off, nothing comes back by itself.
 Check "Start with the computer" in the schedule (Control+Shift+S). Then this
 program opens when you are logged in. If the schedule is switched on, it goes
 into the hour that is running. If it is switched off, nothing plays by itself.
-It does not go on the air: Control+B does that.
+It goes on the air only when you chose a station for that.
+
+### Going on the air by itself
+
+In the schedule (Control+Shift+S), Alt+G goes to "Go on the air by itself at".
+Choose one of your stations, or every station that is used. At first it is no
+station. The schedule connects there:
+
+- when the program starts with the computer, and the schedule is switched on;
+- each time you switch the schedule on, such as with Control+Shift+D after a live
+  show.
+
+You hear which station is being connected, and then that you are on the air.
+When the station or the internet does not answer yet, it is tried again until it
+does. Where you are on the air already, you stay.
+
+The station for this needs not be one that is used. So Control+B can send your
+live shows to one station, and the schedule goes to another.
+
+"Record every show by itself" counts only for the shows that you start with
+Control+B. The schedule can go on for months, and would fill the disk.
 
 ## Songs from the file manager
 
