@@ -598,6 +598,14 @@ def rotation(program):
     d.key("ctrl+shift+n", wait=0.8)
     check(d.windows("New rotation for every hour"), "Control+Shift+N in the schedule asks for a rotation")
     d.type("Station")
+    # It fits on a small screen, with everything open too.
+    def high():
+        place = out("xdotool", "getwindowgeometry", "--shell", d.windows("New rotation for every hour")[-1])
+        return int(next(x for x in place.splitlines() if x.startswith("HEIGHT=")).split("=")[1])
+    check(high() < 690, "the window is not higher than a small screen", high())
+    d.key("alt+l", "alt+d", "End", "alt+y", "Down", "Down", wait=0.5)
+    check(high() < 690, "and not when all of it is used", high())
+    d.key("alt+l", "alt+d", "Home", "alt+y", "Home", wait=0.5)
     for name in ("Soul", "Jazz"):
         d.key("alt+f", wait=1.2)
         d.type("/tmp/" + name)

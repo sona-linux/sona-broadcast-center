@@ -520,7 +520,7 @@ def entry(window, now=None, last=None, rotation=False):
     _row(grid, 9, "Last day, such as December _26", final)
     paths = list(now["paths"])
     sources = List("What is played")
-    frame = scrolled(sources, 110)
+    frame = scrolled(sources, 90)
     frame.set_vexpand(True)
     _row(grid, 10, "What is _played", frame)
     grid.get_child_at(0, 10).set_mnemonic_widget(sources)
@@ -586,8 +586,11 @@ def entry(window, now=None, last=None, rotation=False):
         w.connect("changed", fit)
     all_day.connect("toggled", fit)
     show()
-    box.show_all()
+    # Rows that are not needed are hidden before the window gets its size, or it
+    # is higher than a small screen.
+    box.get_content_area().show_all()
     fit()
+    box.show()
     name.grab_focus()
     got = None
     while box.run() == Gtk.ResponseType.OK:
