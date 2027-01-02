@@ -117,6 +117,7 @@ func (s *Show) recordPassed(l *Line) {
 		r.byAir = old.byAir
 		s.recordStop()
 	}
+	r.opens = true
 	s.recorder, s.newAir = r, true
 	s.tell(Note{What: "recording", File: r.path, Why: "place"})
 	s.beginCue(r)

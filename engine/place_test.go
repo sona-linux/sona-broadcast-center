@@ -152,6 +152,23 @@ func lastLine(r *rig) int64 {
 	return 0
 }
 
+// The sound goes on by itself, so a moment passes until the song begins.
+func TestTheFirstTitle(t *testing.T) {
+	r, dir := newRig(t), t.TempDir()
+	r.s.set.RecordFolder = dir
+	r.s.recordPassed(nil)
+	r.s.lines = []*Line{{ID: 1, Track: *newPlace(RecordHere{Name: "x"})}, {ID: 2, Track: Track{Path: "/a", Title: "a"}}}
+	r.s.recordPassed(r.s.lines[1])
+	from := r.s.recorder.sink.from
+	r.s.mark("a", "", from+Rate/10)
+	r.s.mark("b", "", from+Rate/2)
+	if m := r.s.recorder.cue.Marks; len(m) != 2 || m[0] != (Mark{0, "a", ""}) || m[1].Title != "b" || m[1].At < 0.4 {
+		t.Error(m)
+	}
+	r.must(request{Do: "record"})
+	r.play(0.2)
+}
+
 // A second place ends the recording of the first. When it can't start, the first
 // goes on, and so does the show.
 func TestTwoPlaces(t *testing.T) {

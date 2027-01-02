@@ -52,6 +52,7 @@ type Recorder struct {
 	sink   *sink
 	began  time.Time
 	byAir  bool // it began by itself when the show went on the air
+	opens  bool // it began at a place in the running order, and what plays next has not begun
 	stop   chan struct{}
 	done   chan struct{} // closed when the file is whole, or has failed
 	err    error         // why it failed; to be read after done

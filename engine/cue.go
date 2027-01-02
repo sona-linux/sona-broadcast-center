@@ -315,6 +315,13 @@ func (s *Show) mark(title, artist string, frame int64) {
 		if last.Title == title && last.Artist == artist && title == talkTitle {
 			return
 		}
+		if r.opens && n == 1 && at < 1 { // The moment until the first song has no title.
+			m.At = last.At
+			*last = m
+			r.opens = false
+			s.writeCue(r)
+			return
+		}
 		if at-last.At < 1.0/cueFrames { // Nothing was heard of the last one.
 			*last = m
 			s.writeCue(r)
