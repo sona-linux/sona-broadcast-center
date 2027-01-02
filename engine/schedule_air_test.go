@@ -91,3 +91,32 @@ func TestTheScheduleGoesOnTheAir(t *testing.T) {
 		t.Error("it went on the air, and the schedule is off")
 	}
 }
+
+// A label is for the person only: nobody is cut off when it changes.
+func TestLabels(t *testing.T) {
+	r := newRig(t)
+	r.s.aside = func(work func()) { go work() }
+	v := newServer(t, taken)
+	id := r.named(v, "x", "Public")
+	r.must(request{Do: "broadcast", On: true})
+	r.until("stream-on")
+	before := r.s.streams[id]
+	password := "x"
+	a := r.must(request{Do: "station", Station: id, Password: &password, Settings: []byte(`{"label": " Mine\n"}`)})
+	if a["connecting"] != false || r.s.streams[id] != before || before.name != "Mine" {
+		t.Error(a, before.name)
+	}
+	if st := r.s.station(id); st.called() != "Mine" || st.Name != "Public" {
+		t.Error(st)
+	}
+	// What listeners get is connected anew, also when the station is not used.
+	r.s.station(id).Use = false
+	a = r.must(request{Do: "station", Station: id, Settings: []byte(`{"name": "Other"}`)})
+	if a["connecting"] != true || r.s.streams[id] == nil || r.s.streams[id] == before {
+		t.Error(a)
+	}
+	r.must(request{Do: "broadcast"})
+	if a := r.must(request{Do: "station", Station: id, Settings: []byte(`{"label": ""}`)}); a["connecting"] != false || r.s.station(id).called() != "Other" {
+		t.Error(a)
+	}
+}

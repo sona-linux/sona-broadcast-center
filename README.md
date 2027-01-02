@@ -45,9 +45,17 @@ they come, from every second to once a minute.
 Control+B goes on air. The first time it asks for the address and the password
 of your station: an Icecast server, or AzuraCast. "You are on the air" is said
 when the station has taken the show. After a cut it connects again by itself.
-You can have several stations: Control+Shift+B opens the list of them. Space
-says whether one is used, and Control+B sends the show to all that are used, at
-the same time. When one of them is cut, the others go on.
+You can have several stations: Control+Shift+B opens the list of them. Each is a
+check box. Up and Down go from one to the next, and Space checks those that
+should get your show. The button "Broadcast to the selected stations" sends it to
+all of them at the same time, and so does Control+B in the main window. When one
+of them is cut, the others go on. While you are on the air, a box counts at once:
+checking a station connects it, and before one loses the show you are asked.
+
+Each station has two names. "Name in your list" is what you call it, and only you
+see it. The other is what listeners see, such as on a status page. Without a name
+in your list, the one for listeners is shown there. You can change your own name
+for a station while you are on the air, and nothing is interrupted.
 
 The passwords are kept in a file that only you can read,
 `~/.config/sona-broadcast/station-password.json`. To see one, change the station
@@ -188,7 +196,7 @@ It goes on the air only when you chose a station for that.
 ### Going on the air by itself
 
 In the schedule (Control+Shift+S), Alt+G goes to "Go on the air by itself at".
-Choose one of your stations, or every station that is used. At first it is no
+Choose one of your stations, or every station that is checked in your list. At first it is no
 station. The schedule connects there:
 
 - when the program starts with the computer, and the schedule is switched on;
@@ -199,7 +207,7 @@ You hear which station is being connected, and then that you are on the air.
 When the station or the internet does not answer yet, it is tried again until it
 does. Where you are on the air already, you stay.
 
-The station for this needs not be one that is used. So Control+B can send your
+The station for this needs not be checked in your list. So Control+B can send your
 live shows to one station, and the schedule goes to another.
 
 "Record every show by itself" counts only for the shows that you start with

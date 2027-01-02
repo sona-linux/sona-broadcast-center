@@ -103,6 +103,15 @@ class Stations(unittest.TestCase):
                 self.assertIn("Radio" if what not in ("lost", "still") or still else "air", words.note(n)[1])
 
 
+class Stations(unittest.TestCase):
+    def test_names(self):
+        st = {"label": "Mine", "name": "Public", "host": "a.example", "port": 8000, "mount": "/"}
+        self.assertEqual(words.called(st), "Mine")
+        self.assertEqual(words.called(dict(st, label="")), "Public")
+        self.assertEqual(words.called(dict(st, label="", name="")), "a.example")
+        self.assertEqual(words.station(st, "on"), "Mine, on the air now. a.example, port 8000, /")
+
+
 class OnTheAirByItself(unittest.TestCase):
     def test_what_is_said(self):
         self.assertEqual(words.schedule_air({}), "")

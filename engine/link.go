@@ -18,7 +18,7 @@ import (
 
 // Protocol goes up by one when the window and the engine would no longer
 // understand each other.
-const Protocol = 14
+const Protocol = 15
 
 // The window talks to the engine over a socket, one line of JSON for each
 // thing. It asks {"id": 1, "do": "next"} and is answered {"id": 1, "ok": true}

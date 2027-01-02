@@ -504,10 +504,32 @@ class Window(Gtk.ApplicationWindow):
                 self.stations or self, f"Stop sending to {name}?", "Its listeners will not hear you any more." + (
                     " You are on the air nowhere else." if live == [st["id"]] else " Your other stations go on."),
                 [(False, "_Keep sending"), (True, "_Stop sending")]) is not True:
+            self.show_stations()    # The box is checked again.
             return
-        self.engine.ask("station-use", self.answered(lambda a: self.say(
-            f"{name} is used." + (" It is being connected now." if a["connecting"] else "") if on
-            else f"{name} is not used.")), station=st["id"], on=on)
+
+        def answer(a):
+            # That it is checked, or not, the screen reader says itself.
+            if not a.get("ok"):
+                self.show_stations()
+                self.say(words.why(a.get("why")))
+            elif on and a["connecting"]:
+                self.say(f"{name} is being connected now.")
+            elif not on and st["id"] in live:
+                self.say(f"{name} does not get your show any more.")
+        self.engine.ask("station-use", answer, station=st["id"], on=on)
+
+    def station_broadcast(self):
+        """The button in the list of stations."""
+        wanted = [st for st in self.settings["stations"] if st["use"]]
+        there = {one["id"]: one["state"] for one in self.stream.get("stations") or []}
+        if not wanted:
+            self.say("No station is checked. Space checks the one you are on.")
+        elif all(there.get(st["id"]) == "on" for st in wanted):
+            self.say(f"You are on the air at {words.both([words.called(st) for st in wanted])} already.")
+        elif all(st["id"] in there for st in wanted):
+            self.say(words.stream(self.stream))
+        else:
+            self.connect_station()
 
     def station_remove(self, st):
         name = words.called(st)

@@ -93,7 +93,7 @@ ACTIONS = [
     Action("clear_jingle", "_Take it off", ["Delete"], "jingles", "jingle", "Makes the selected function key empty."),
     # The rest
     Action("station", "_Your stations", ["Control+Shift+B"], "", "rest",
-           "The list of stations your show can go to: add, change and remove them, and choose which ones are used."),
+           "The list of stations your show can go to: add, change and remove them, and check those that get it."),
     Action("schedule", "Sche_dule", ["Control+Shift+S"], "", "rest",
            "Songs, folders and playlists that play by themselves, every day or on some days, at the time you choose."),
     Action("schedule_use", "Switch the schedule _off", ["Control+Shift+D"], "", "rest",
@@ -176,8 +176,10 @@ Control+K puts a talk break between two songs: the music stops there and waits f
 end, Control+B again takes you off the air.
 The first time, Control+B asks for the address and the password of your station. Listeners hear you only after "You are \
 on the air" was said. When the connection is lost, that is said, and it is tried again by itself.
-You can have several stations. Control+Shift+B opens the list of them. Space there says whether a station is used, and \
-Control+B sends your show to all that are used, at the same time. Control+N adds a station, Enter changes one, and Delete \
+You can have several stations. Control+Shift+B opens the list of them. Each station is a check box: Up and Down go from one to the \
+next, and Space checks those that should get your show. The button "Broadcast to the selected stations" sends it there, \
+to all at the same time, and so does Control+B in the main window. While you are on the air, a box counts at once. A \
+station has a name in your list that only you see, and another one for listeners, such as on a status page. Control+N adds a station, Enter changes one, and Delete \
 removes it. To hear or see a password, change the station and check "Show the password".
 
 Control+R records your show, and ends the recording. In the file is what listeners hear: the music, the jingles and \
@@ -207,9 +209,9 @@ goes on when this window is closed. After the computer was restarted, open this 
 with the computer" in the schedule: then it opens by itself, and goes on with the schedule if that is switched on. The \
 schedule plays the \
 songs. It connects to a station only when you choose one: in the schedule, go to "Go on the air by itself at" with Alt+G \
-and choose one of your stations, or every station that is used. Then it is connected when the program starts with the \
+and choose one of your stations, or every station that is checked in your list. Then it is connected when the program starts with the \
 computer, and each time you switch the schedule on, such as after a live show. When the station does not answer, it is \
-tried again until it does. Where you are on the air already, you stay. The station needs not be one that is used: so \
+tried again until it does. Where you are on the air already, you stay. The station needs not be checked in your list: so \
 Control+B can go to one for your live shows, and the schedule to another.
 
 A rotation fills every hour by itself. In the schedule, Control+Shift+N makes one. Add your folders and playlists to \

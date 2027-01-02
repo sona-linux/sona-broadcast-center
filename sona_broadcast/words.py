@@ -306,7 +306,7 @@ WHY = {
     "no-sound": "There is no sound in that file.",
     "no-microphone": "There is no microphone.",
     "no-station": "No station is set up yet.",
-    "no-station-used": "No station is used. Control+Shift+B opens your stations, and Space there uses one.",
+    "no-station-used": "No station is checked. Control+Shift+B opens your stations, and Space there checks one.",
     "no-password": "The password of the station is missing. Control+Shift+B opens your stations.",
     "gone-station": "That station is not there any more.",
     "login": "The station refused the user name or the password.",
@@ -405,13 +405,14 @@ def schedule_air(answer):
 
 
 def called(station):
-    return station["name"] or station["host"]
+    """What the person calls it, or else what listeners see, or its address."""
+    return station.get("label") or station["name"] or station["host"]
 
 
 def station(s, state):
     """A line in the list of stations. state is what stream() has of it, or None."""
     now = {"on": ", on the air now", "connecting": ", being connected", "retrying": ", NOT connected, it is tried again"}
-    return (f"{called(s)}, {'used' if s['use'] else 'not used'}{now[state] if state else ''}. "
+    return (f"{called(s)}{now[state] if state else ''}. "
             f"{s['host']}, port {s['port']}, {s['mount']}")
 
 

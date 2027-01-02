@@ -33,8 +33,9 @@ import (
 // Station is a place the show is sent to. The password is kept apart from it.
 type Station struct {
 	ID          int64  `json:"id"`
-	Use         bool   `json:"use"`  // it gets the show when the person goes on air
-	Name        string `json:"name"` // shown to listeners
+	Use         bool   `json:"use"`   // it gets the show when the person goes on air
+	Label       string `json:"label"` // what the person calls it, here only
+	Name        string `json:"name"`  // shown to listeners
 	Description string `json:"description"`
 	Host        string `json:"host"`
 	Port        int    `json:"port"`
@@ -60,7 +61,7 @@ var formats = map[string]format{
 
 func (st *Station) tidy() {
 	// A setting must not break out of its line in the request.
-	for _, f := range []*string{&st.Name, &st.Description, &st.Host, &st.Mount, &st.User} {
+	for _, f := range []*string{&st.Label, &st.Name, &st.Description, &st.Host, &st.Mount, &st.User} {
 		*f = strings.TrimSpace(strings.NewReplacer("\r", " ", "\n", " ").Replace(*f))
 	}
 	st.Host = strings.Trim(st.Host, "[]")
@@ -425,6 +426,9 @@ func (st *Station) key() string { return strconv.FormatInt(st.ID, 10) }
 
 // called is what the person knows it by.
 func (st *Station) called() string {
+	if st.Label != "" {
+		return st.Label
+	}
 	if st.Name != "" {
 		return st.Name
 	}
@@ -655,7 +659,14 @@ func (s *Show) changeStation(r *request) reply {
 		}
 	}
 	st.tidy()
+	only := old != nil // another label: its listeners hear nothing of that
+	if only {
+		was := *old
+		was.Label = st.Label
+		only = was == st
+	}
 	if r.Password != nil && *r.Password != s.passwords[st.key()] {
+		only = false
 		was := s.passwords
 		s.passwords = maps.Clone(was)
 		s.passwords[st.key()] = *r.Password
@@ -669,9 +680,14 @@ func (s *Show) changeStation(r *request) reply {
 	} else {
 		s.set.Stations = append(s.set.Stations, st)
 	}
+	if x := s.streams[st.ID]; only && x != nil {
+		x.name = st.called()
+		s.stationsChanged()
+		return reply{"ok": true, "station": st.ID, "connecting": false}
+	}
 	onAir := len(s.streams) > 0
-	s.disconnect(st.ID)
-	connecting := onAir && st.Use && s.passwords[st.key()] != ""
+	// The schedule can be at a station that is not used otherwise.
+	connecting := (s.disconnect(st.ID) || onAir && st.Use) && s.passwords[st.key()] != ""
 	if connecting {
 		s.connect(&st)
 	}

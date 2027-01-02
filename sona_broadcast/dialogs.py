@@ -14,7 +14,7 @@ gi.require_version("Gtk", "3.0")
 from gi.repository import Atk, Gdk, GLib, Gtk  # noqa: E402
 
 from . import autostart, keys, words  # noqa: E402
-from .widgets import List, scrolled  # noqa: E402
+from .widgets import Checks, List, scrolled  # noqa: E402
 
 SOUNDS = ("mp3", "mp2", "flac", "ogg", "oga", "opus", "wav", "m4a", "m4b", "aac", "wma", "ape", "wv", "aiff", "aif")
 PLAYLISTS = ("m3u8", "m3u")
@@ -258,7 +258,7 @@ def address(typed, port, mount, https):
     return u.hostname or "", port, urllib.parse.unquote(u.path) or mount, https
 
 
-NEW = {"host": "", "port": 8000, "mount": "/", "user": "source", "name": "", "format": "mp3", "bitrate": 128, "https": False}
+NEW = {"host": "", "port": 8000, "mount": "/", "user": "source", "label": "", "name": "", "format": "mp3", "bitrate": 128, "https": False}
 
 
 def station(window, now=None, password="", button="_Save"):
@@ -270,15 +270,16 @@ def station(window, now=None, password="", button="_Save"):
             ("host", "The _address of the station's server"), ("port", "P_ort"),
             ("mount", "Mount _point, for AzuraCast usually only a slash"), ("user", "_User name, usually source"),
             ("password", "Pass_word"),
-            ("name", "The _name that listeners see"))):
+            ("label", "Name in your _list, only you see it"),
+            ("name", "The _name that listeners see, such as on a status page"))):
         if name == "port":
             field = Gtk.SpinButton.new_with_range(1, 65535, 1)
             field.set_value(now["port"])
             field.set_activates_default(True)
         else:
-            field = Gtk.Entry(text=password if name == "password" else now[name], activates_default=True)
+            field = Gtk.Entry(text=password if name == "password" else now.get(name, ""), activates_default=True)
         fields[name] = field
-        _row(grid, n + (name == "name"), label, field)
+        _row(grid, n + (name in ("label", "name")), label, field)
     fields["password"].set_visibility(False)
     fields["password"].set_input_purpose(Gtk.InputPurpose.PASSWORD)
     # Each time it is asked for anew, so that it is not seen by accident.
@@ -289,14 +290,14 @@ def station(window, now=None, password="", button="_Save"):
         kind.append(key_, label)
     kind.set_active_id(now["format"])
     grid.attach(shown, 1, 5, 1, 1)
-    _row(grid, 7, "_Format", kind)
+    _row(grid, 8, "_Format", kind)
     rate = Gtk.ComboBoxText()
     for r in sorted({*BITRATES, now["bitrate"]}):
         rate.append(str(r), f"{r} kilobits a second")
     rate.set_active_id(str(now["bitrate"]))
-    _row(grid, 8, "_Quality", rate)
+    _row(grid, 9, "_Quality", rate)
     secure = Gtk.CheckButton(label="_Encrypted connection (https)", use_underline=True, active=now["https"])
-    grid.attach(secure, 0, 9, 2, 1)
+    grid.attach(secure, 0, 10, 2, 1)
     box.show_all()
     fields["host"].grab_focus()
     got = None
@@ -317,7 +318,7 @@ def station(window, now=None, password="", button="_Save"):
             fields[wrong[0]].grab_focus()
             continue
         got = ({"host": host, "port": port, "mount": mount, "https": https, "user": fields["user"].get_text(),
-                "name": fields["name"].get_text(), "format": kind.get_active_id(),
+                "label": fields["label"].get_text(), "name": fields["name"].get_text(), "format": kind.get_active_id(),
                 "bitrate": int(rate.get_active_id())}, password)
         break
     box.destroy()
@@ -329,11 +330,13 @@ class Lines(Gtk.Dialog):
     Enter changes one, Space uses it or not, Delete removes it, Control+N adds
     one. do has what does it, by the names of the buttons."""
 
+    kind = List
+
     def __init__(self, window, title, name, add, empty, do):
         super().__init__(title=title, transient_for=window, modal=True, default_width=640, default_height=360)
         self.owner, self.empty, self.do = window, empty, do
         self.things = []
-        self.list = List(name)
+        self.list = self.kind(name)
         self.list.connect("row-activated", lambda *_a: self.with_one("change"))
         self.list.connect("key-press-event", self.on_list_key)
         self.connect("key-press-event", self.on_key)
@@ -346,6 +349,8 @@ class Lines(Gtk.Dialog):
         row = Gtk.Box(spacing=6)
         self.buttons = {}
         for button, label in (("add", add), ("change", "C_hange"), ("use", self.use_words(None)), ("remove", "_Remove")):
+            if not label:
+                continue
             self.buttons[button] = Gtk.Button(label=label, use_underline=True)
             self.buttons[button].connect("clicked", lambda _b, button=button: (
                 self.do["add"]() if button == "add" else self.with_one(button)))
@@ -376,8 +381,10 @@ class Lines(Gtk.Dialog):
     def name_buttons(self):
         s = self.one()
         for name in ("change", "use", "remove"):
-            self.buttons[name].set_sensitive(bool(s))
-        self.buttons["use"].set_label(self.use_words(s))
+            if name in self.buttons:
+                self.buttons[name].set_sensitive(bool(s))
+        if "use" in self.buttons:
+            self.buttons["use"].set_label(self.use_words(s))
 
     def on_key(self, _dialog, event):
         """Control+N works on the buttons too: an empty list has no line to be on."""
@@ -411,21 +418,32 @@ class Lines(Gtk.Dialog):
 
 
 class Stations(Lines):
-    """The list of stations."""
+    """The list of stations. A check box says whether one gets the show."""
+
+    kind = Checks
 
     def __init__(self, window):
         super().__init__(window, "Your stations", "Stations", "_Add a station",
                          "There is no station yet. Control+N adds one.",
                          {"add": window.station_add, "change": window.station_change, "use": window.station_use,
                           "remove": window.station_remove})
+        # When the box has shown its new state: a question can follow.
+        self.list.connect("checked", lambda _l, number, _on: GLib.idle_add(
+            lambda: [window.station_use(s) for s in self.things if s["id"] == number] and False))
+        self.go_on = Gtk.Button(label="_Broadcast to the selected stations", use_underline=True)
+        self.go_on.connect("clicked", lambda _b: window.station_broadcast())
+        self.get_content_area().pack_start(self.go_on, False, False, 0)
+        self.go_on.show()
 
-    def use_words(self, s):
-        return "Do not _use it" if s and s["use"] else "_Use it"
+    def use_words(self, _s):
+        return ""       # The check boxes do that.
 
     def fill(self, stations, stream):
         states = {one["id"]: one["state"] for one in stream.get("stations") or []}
-        self.show_things(stations, [(s["id"], words.station(s, states.get(s["id"]))) for s in stations],
-                         "Control+B in the main window sends your show to every station that is used.")
+        self.show_things(stations, [(s["id"], words.station(s, states.get(s["id"])), s["use"]) for s in stations],
+                         "Space checks a station, and Enter changes it. The button sends your show to all that are checked, "
+                         "and so does Control+B in the main window.")
+        self.go_on.set_sensitive(bool(stations))
 
 
 class Schedule(Lines):
@@ -451,7 +469,7 @@ class Schedule(Lines):
                                              use_underline=True, active=autostart.is_on())
         self.with_computer.connect("toggled", lambda check: window.start_with_computer(check.get_active()))
         stations = window.settings["stations"]
-        self.station = _choice([("0", "No station"), ("-1", "Every station that is used")][:2 if stations else 1] +
+        self.station = _choice([("0", "No station"), ("-1", "Every station that is checked in your list")][:2 if stations else 1] +
                                [(str(st["id"]), words.called(st)) for st in stations], str(window.settings["schedule_station"] if stations else 0))
         hint = ("The schedule connects to it when it starts with the computer, and when you switch the schedule on." if stations
                 else "There is no station yet. Control+Shift+B in the main window adds one.")
